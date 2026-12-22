@@ -8,6 +8,11 @@
   },
   "scripts": {
     "start": "node backend/index.js",
+    "chat": "node backend/chat/index.js",
+    "chat:try": "node scripts/chat-standalone.js --terminal",
+    "chat:standalone": "node scripts/chat-standalone.js",
+    "chat:official": "node backend/chat/official.js",
+    "chat:official:sample": "node scripts/chat-standalone.js --official",
     "groups": "node scripts/groups.js",
     "create-admin": "node scripts/create-admin.js",
     "test": "node --test"

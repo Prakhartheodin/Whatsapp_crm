@@ -88,3 +88,61 @@ const ingestKeySchema = new mongoose.Schema(
 ingestKeySchema.index({ source: 1, clientMessageId: 1 }, { unique: true })
 
 export const IngestKey = mongoose.model('IngestKey', ingestKeySchema)
+
+// The chat assistant's switches. One document, so a pause or a block survives a restart.
+const chatStateSchema = new mongoose.Schema(
+  {
+    _id: { type: String, default: 'chat' },
+    paused: { type: Boolean, default: false },
+    blocked: { type: [String], default: [] }, // numbers, digits with country code
+  },
+  { collection: 'chat_state', timestamps: true },
+)
+
+export const ChatState = mongoose.model('ChatState', chatStateSchema)
+
+// Reminders and planned messages of the chat assistant (chat/jobs.js). Removed once done.
+const chatJobSchema = new mongoose.Schema(
+  {
+    author: { type: String, required: true }, // number of the person who asked for it
+    to: { type: String, default: null }, // contact number; null = a reminder to the author
+    name: { type: String, default: null },
+    text: { type: String, required: true },
+    at: { type: Date, required: true },
+    repeat: { type: String, enum: [null, 'day', 'week'], default: null },
+    status: { type: String, enum: ['waiting', 'sending', 'off'], required: true },
+    notice: { type: Boolean, default: false }, // what became of a planned message; not shown in /list
+    kind: { type: String, enum: [null, 'summary', 'nag', 'ask'], default: null }, // its text is made when it is due; 'ask': `text` is a question
+    // kind 'nag', a reminder repeated until it is done: when it was due (null = not started yet), and how often it was sent since.
+    base: { type: Date, default: null },
+    nagged: { type: Number, default: 0 },
+  },
+  { collection: 'chat_jobs' },
+)
+chatJobSchema.index({ status: 1, at: 1 })
+chatJobSchema.index({ author: 1 })
+chatJobSchema.index({ author: 1, kind: 1 }, { unique: true, partialFilterExpression: { kind: 'summary' } })
+
+export const ChatJob = mongoose.model('ChatJob', chatJobSchema)
+
+// Open tasks of the chat assistant's users (chat/tasks.js). Removed once done.
+const chatTaskSchema = new mongoose.Schema(
+  {
+    author: { type: String, required: true, index: true },
+    text: { type: String, required: true },
+    due: { type: Date, default: null },
+    dayOnly: { type: Boolean, default: false }, // a day, not a time
+    createdAt: { type: Date, required: true },
+  },
+  { collection: 'chat_tasks' },
+)
+
+export const ChatTask = mongoose.model('ChatTask', chatTaskSchema)
+
+// What the chat assistant's users asked it to remember (chat/notes.js).
+const chatNoteSchema = new mongoose.Schema(
+  { author: { type: String, required: true, index: true }, text: { type: String, required: true }, createdAt: { type: Date, required: true } },
+  { collection: 'chat_notes' },
+)
+
+export const ChatNote = mongoose.model('ChatNote', chatNoteSchema)

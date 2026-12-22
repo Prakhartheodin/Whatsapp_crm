@@ -49,6 +49,7 @@ Items marked **(call)** were decided by the builder, not the owner; change freel
 │   │   ├── connection.js      # socket, auth state, reconnect/backoff, state
 │   │   ├── capture.js         # messages.upsert -> raw_messages -> pipeline
 │   │   └── send.js            # gated sender (queue, delay, rate limit)
+│   ├── chat/                  # the chat assistant: index.js (linked device) / official.js + cloud.js (official API), setup.js, settings.js, state.js, addon.js, bot.js
 │   ├── pipeline/
 │   │   ├── rules.js           # ALL keywords/regex/weights/thresholds
 │   │   ├── scorer.js          # stage a: cheap score
@@ -119,6 +120,9 @@ Hard rules, enforced in code, not by convention:
   with a warning). The caller cannot pass a recipient; sends are sequential and are
   skipped when the socket is not open. `test/send.test.js` fails if any other file in
   `backend/` or `scripts/` calls `sendMessage`, `readMessages`, presence or join functions.
+- The chat assistant (`backend/chat/`, `npm run chat`, see README) is a separate process on a separate
+  number. It sends through `createChatSender` in the same `send.js`: same queue code, delay and limit (counted per process), but to
+  numbers its allowlist accepts, checked again right before each send so a pause or block always wins.
 - Auth state persisted in `AUTH_DIR` (default `./auth`, resolved from the project
   folder; multi-file auth state), created/chmod-ed to 0700. It must not live in a
   cloud-synced folder. If valid creds exist, no QR/pairing is ever requested.
@@ -143,6 +147,8 @@ Hard rules, enforced in code, not by convention:
     Telegram alert (from the heartbeat job) if still down after `SESSION_DOWN_ALERT_MINUTES`.
 - MongoDB write failures: the message is appended to `spool/raw.jsonl` (0700 dir) and
   replayed (same idempotent upsert) at start and on every Mongoose `connected`/`reconnected`.
+  Shutdown does not wait for MongoDB: messages not stored yet go to the spool (`stopCapture`).
+  A `.replaying` copy left by a crash is replayed first, then the current file.
   Lines that fail stay; unreadable lines move to `spool/raw.rejected.jsonl`. Counts only in logs.
 - A target-group upsert with no content (undecryptable, stub) is logged as a warning with
   group ID, message ID and stub/reason. Sender is the `@s.whatsapp.net` one of
@@ -205,6 +211,9 @@ confirmed); `wanted` = outputs enabled at the first attempt (the only ones ever 
 `sending.{telegram,sheets,whatsappSend}` = write-ahead mark set before a send and cleared with its
 result (set without a delivery = unknown outcome); `delivered.{...}` = when that output got it;
 `givenUp.{...}` = when it was given up (7 days); `outputAttempts`, `lastAttemptAt` drive the schedule.
+
+### chat_state
+One document, `_id: 'chat'`: `paused`, `blocked` (numbers). The chat assistant's switches.
 
 ### ingest_keys
 `{source, clientMessageId, result, createdAt}`: `/ingest` idempotency. Unique `{source, clientMessageId}`;
@@ -336,8 +345,8 @@ There is no user table and no registration route.
   `textContent` only, never `innerHTML`.
 - Response headers on everything: `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`,
   `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`; `X-Powered-By` off.
-- In production Express binds to `127.0.0.1` by default (`HOST`; only the reverse proxy reaches it)
-  and sets `trust proxy` to 1 so the login rate limit sees the real client IP.
+- Express binds to `127.0.0.1` by default (`HOST`; in production only the reverse proxy reaches it).
+  In production it sets `trust proxy` to 1 so the login rate limit sees the real client IP.
   This needs the proxy to send `X-Forwarded-For` (nginx: `proxy_set_header`, Caddy: by default);
   without it all visitors share one limit and 5 bad passwords from anyone lock the admin out for 15 min.
 - `?token=` ends up in proxy logs and browser history. Prefer the header. There is
@@ -362,7 +371,7 @@ There is no user table and no registration route.
 | GET | `/export?from=&to=&source=` | streams `.xlsx` of `confirmed` bookings (cursor + streaming writer), `bookings-<from>-<to>.xlsx` (`all` when unset); times in IST |
 | POST | `/ingest` | JSON body `{source, rawText, receivedAt}`: `source` 1-100 chars, `rawText` 1-4 000 chars, `receivedAt` ISO-8601 with a time zone, at most 5 min in the future and 7 days in the past (else `400`); runs the same pipeline; returns `{status: confirmed|review|duplicate|ignored, bookingId?, duplicateOf?}`. Optional `clientMessageId` (1-100 chars): a repeat of source + id within 7 days returns the stored answer (`409` while the first is in progress; a key without a result is a request still running: keys of the previous process are freed at start, and a key whose result cannot be stored is deleted). The key's source is trimmed and lower-cased; without `clientMessageId` a request is not idempotent. 60 requests per rolling minute per credential + IP, else `429 {error, retryAfterSec}` |
 | GET | `/api/bookings?status=&from=&to=&source=&q=&page=` | paged list (50/page), returns `total`. `q` matches pickup, drop, contact or raw text (case-insensitive); `source` matches the primary source or any folded duplicate's (`otherSources`), here and in `/export` |
-| POST | `/api/bookings/:id/confirm` | review -> confirmed; fires outputs once (claims `outputsSentAt` atomically) |
+| POST | `/api/bookings/:id/confirm` | review -> confirmed; fires outputs once (`outputsSentAt` is claimed in the same write) |
 | POST | `/api/bookings/:id/reject` | review -> rejected |
 | POST | `/api/bookings/:id/undo` | admin-decided confirmed/rejected -> review (the Undo toast); does not unsend outputs, returns `outputsAlreadySent` |
 | GET | `/api/raw?group=&q=&from=&to=&page=` | paged raw messages |
@@ -385,7 +394,9 @@ max 200 chars; `/ingest` text capped at 4 000 chars). TLS is terminated by a rev
   (default 10, counted from the first check that saw it down) -> one alert naming
   the status, and one "back online" alert when it returns. Stop statuses
   (`logged_out`, `replaced`, `blocked`, `needs_link`) alert at once (the connection's `onStop`
-  runs a check; checks are serialized, so it is sent once). With Telegram off, alerts are logged once.
+  runs a check; checks are serialized, so it is sent once). MongoDB: the same two alerts when
+  Mongoose is not connected for `SESSION_DOWN_ALERT_MINUTES`; unreachable at start -> an alert before
+  the exit, at most one an hour (`spool/mongo-alert`), as pm2 restarts the service in a loop. With Telegram off, alerts are logged once.
   An alert Telegram did not accept is retried at the next check.
 - **Retention** (daily, and once at boot): delete `raw_messages` older than
   `RETENTION_DAYS` (default 30, max 3650). `0` disables purging; other values stop
@@ -429,7 +440,7 @@ max 200 chars; `/ingest` text capped at 4 000 chars). TLS is terminated by a rev
 All documented in `.env.example`.
 ```
 # core
-NODE_ENV, PORT=3000, HOST (127.0.0.1 in production, else 0.0.0.0), LOG_LEVEL, MONGODB_URI
+NODE_ENV, PORT=3000, HOST=127.0.0.1, LOG_LEVEL, MONGODB_URI
 # (no TZ variable: IST is hard-coded as UTC+5:30, the TZ env is unreliable on Windows)
 # whatsapp
 TARGET_GROUP_IDS (comma-separated, 4), PAIRING_PHONE_NUMBER, AUTH_DIR=./auth (outside cloud-synced folders),
@@ -442,6 +453,8 @@ LLM_ENABLED=false, OPENAI_API_KEY, OPENAI_MODEL, LLM_CONFIRM_THRESHOLD=0.8
 SHEETS_ENABLED=false, GOOGLE_SHEET_ID, GOOGLE_SERVICE_ACCOUNT_JSON (path), GOOGLE_SHEET_RANGE=Sheet1!A1,
 TELEGRAM_ENABLED=false, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 # (Telegram alerts and Sheets rows contain full phone numbers and leave this server)
+# chat assistant (npm run chat only)
+CHAT_ALLOWED_NUMBERS, CHAT_ADMIN_NUMBERS, CHAT_CONTACTS, ADDON_API_URL, ADDON_API_KEY, CHAT_AUTH_DIR=./auth-chat
 # housekeeping
 HEARTBEAT_MINUTES=120, RETENTION_DAYS=30
 ```
