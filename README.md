@@ -1,4 +1,15 @@
-# WhatsApp booking collector
+# WhatsApp CRM
+
+Two separate services in one repo:
+
+| Service | Start it with | What it does |
+|---|---|---|
+| Booking collector | `npm start` | Reads 4 WhatsApp groups and collects taxi bookings on a dashboard |
+| [Chat assistant](#chat-assistant) | `npm run chat:try` (no WhatsApp needed) | Answers approved staff in English, Hindi or Hinglish: stock and orders, tasks, notes, reminders, web search, voice notes, photos |
+
+New here? [docs/HANDOVER.md](docs/HANDOVER.md) says where the work stands and what comes next.
+
+## Booking collector
 
 Listens to 4 WhatsApp groups as a linked device (read-only), stores every text message in
 MongoDB, picks out car/taxi bookings, removes duplicates and sends each confirmed booking to the
@@ -16,8 +27,9 @@ Telegram also gets an alert when the groups go quiet or the WhatsApp session dro
   the ban-risk rule that only `whatsapp/send.js` may send.
 - The start-up in `backend/index.js` is tested only up to its failure exits (a misconfigured output,
   MongoDB unreachable): the full start has never run.
-- **Never run for real:** nothing has touched a real WhatsApp number, MongoDB, Telegram, Google
-  Sheets or OpenAI yet. The dashboard was checked against the preview server only.
+- **Never run for real:** no real WhatsApp number, Telegram or Google Sheets yet, on either service, nor Meta's
+  servers. The chat assistant has been run with real OpenAI and its storage with a real MongoDB; the collector's own
+  OpenAI option has not. The dashboard was checked against the preview server only.
 - The booking detection rules are placeholders until real messages are in `test/samples.json`
   (see [Booking detection and samples](#booking-detection-and-samples)), so expect misses and false
   positives until then.
@@ -29,7 +41,7 @@ the alerts.
 
 - [Documentation](#documentation) · [How it works](#how-it-works) · [Project layout](#project-layout)
 - [Build status](#build-status) · [Configuration](#configuration) · [HTTP API](#http-api) · [Safety rules](#safety-rules)
-- [Outputs](#outputs) · [Booking detection and samples](#booking-detection-and-samples) · [Alerts and retention](#alerts-and-retention)
+- [Outputs](#outputs) · [Chat assistant](#chat-assistant) · [Booking detection and samples](#booking-detection-and-samples) · [Alerts and retention](#alerts-and-retention)
 - [Setup on Windows](#setup-on-windows) · [Link the WhatsApp number](#link-the-whatsapp-number) · [Find the group IDs](#find-the-group-ids)
 - [Create the admin login](#create-the-admin-login) · [Run](#run) · [Tests](#tests) · [Preview the dashboard](#preview-the-dashboard-without-whatsapp-or-mongodb)
 - [Deploy to Ubuntu with pm2](#deploy-to-ubuntu-with-pm2) · [Back up the auth folder](#back-up-the-auth-folder) · [Re-link after a logout](#re-link-after-a-logout)
@@ -39,6 +51,8 @@ the alerts.
 
 | File | What it covers |
 |---|---|
+| [docs/HANDOVER.md](docs/HANDOVER.md) | Where the work stands, what is not proven yet, next steps. |
+| [docs/changes/](docs/changes/) | One note per finished piece: what, why, how, thought process. |
 | [product.md](product.md) | What the product is and why: the user, goals, non-goals, what would make it a failure, privacy, delivery order. |
 | [design.md](design.md) | Technical design: stack, folder structure, data flow, WhatsApp ban-risk rules, data models, detection/extraction/dedupe plan, HTTP routes and auth, hardening, jobs, environment variables, `test/samples.json` format, build order, open questions. |
 | [ui-ux.md](ui-ux.md) | Dashboard spec: navigation, the Login, Bookings, Review, Raw messages, Status and Export screens, states, visual system, responsive rules, accessibility. |
@@ -60,7 +74,7 @@ WhatsApp groups ──> backend (Baileys linked device, read-only)
                         │
                     frontend/  static dashboard: Bookings, Review, Raw, Status, Export
 
-   jobs: heartbeat (quiet groups, session down -> Telegram), retention (purges old raw messages)
+   jobs: heartbeat (quiet groups, session or MongoDB down -> Telegram), retention (purges old raw messages)
 ```
 
 - One Node.js process runs the WhatsApp connection and the HTTP server.
@@ -74,16 +88,23 @@ backend/            the service
   index.js          start-up: MongoDB -> HTTP -> WhatsApp
   config.js         environment variables
   logger.js         pino logger with phone-number masking
-  models.js         RawMessage, Admin, Booking
+  models.js         RawMessage, Admin, Booking, IngestKey, ChatState, ChatJob, ChatTask, ChatNote
   whatsapp/         connection.js (session, reconnect), capture.js (store messages, spool),
-                    send.js (the only sending code; off by default)
+                    send.js (the only sending code; off by default in the collector)
+  chat/             the chat assistant
+    index.js        start on a linked device; official.js + cloud.js: on the official Business API; setup.js: shared
+    bot.js          what each message does; settings.js, state.js (pause, block), erp.js (asks the ERP)
+    ai.js, web.js   the AI that works out requests; web search. media.js: voice notes, photos, PDFs
+    jobs.js         everything that goes out at a set time; tasks.js, notes.js: the lists
+    when.js, language.js, secret.js   times in three languages, replies, passwords and PINs
   pipeline/         rules.js (placeholder keywords), scorer.js, extractor.js, llm.js, dedupe.js, index.js
   outputs/          telegram.js, sheets.js, index.js (fan-out per confirmed booking)
   jobs/             heartbeat.js, retention.js, outbox.js (output retries)
   auth/             password.js (scrypt), admin.js (single admin account)
   http/             server.js, auth.js (session + token), routes.js
 frontend/           dashboard (login.html, index.html, app.js, api.js, format.js, app.css)
-scripts/            groups.js, create-admin.js, mock-api.js (dashboard preview, made-up data)
+scripts/            groups.js, create-admin.js, mock-api.js (dashboard preview, made-up data),
+                    chat-standalone.js (the assistant on sample data)
 test/               node:test suites (npm test)
 ecosystem.config.cjs  pm2 config
 product.md, design.md, ui-ux.md   project docs
@@ -103,6 +124,7 @@ One `package.json` at the root covers backend and frontend.
 | 8 | HTTP API: health, export, bookings, raw, `POST /ingest` | Built and tested with in-memory fakes |
 | 9 | Heartbeat alerts, retention purge | Built and tested with a fake clock |
 | 10 | Dashboard | Built; verified against the preview server only |
+| 11 | Chat assistant (`npm run chat`) | Built; run with real OpenAI on sample data, and with real MongoDB. Not yet run on a real WhatsApp number, against Meta, or with real ERP data and a real AI key together |
 
 The optional LLM pass (OpenAI) is built and tested with a fake `fetch` only.
 
@@ -118,10 +140,11 @@ Copy `.env.example` to `.env`; its comments explain each value. Booleans are `tr
 | `TARGET_GROUP_IDS` | yes, to capture | The 4 group IDs, comma-separated (from `npm run groups`) |
 | `AUTH_DIR` | recommended on Windows | Where the WhatsApp session keys live. Keep it outside OneDrive/Dropbox |
 | `PAIRING_PHONE_NUMBER` | no | Set to link by pairing code instead of QR |
-| `NODE_ENV`, `PORT`, `HOST` | no | `production` binds to 127.0.0.1 and marks the cookie `Secure` |
+| `NODE_ENV`, `PORT`, `HOST` | no | `HOST` defaults to 127.0.0.1, this machine only; `0.0.0.0` opens the dashboard to your network. `production` marks the cookie `Secure` |
+| `CHAT_*`, `ERP_*`, `WA_CLOUD_*` | for the chat assistant | See [Chat assistant](#chat-assistant) and `.env.example`; the collector ignores them |
 | `LOG_LEVEL` | no | Default `info`; phone numbers are masked at `info` and above |
 | `HEARTBEAT_MINUTES` | no | Default 120. Telegram alert after this long without any group message (08:00-23:00 IST) |
-| `SESSION_DOWN_ALERT_MINUTES` | no | Default 10. Telegram alert when WhatsApp is not connected this long |
+| `SESSION_DOWN_ALERT_MINUTES` | no | Default 10. Telegram alert when WhatsApp or MongoDB is not connected this long |
 | `RETENTION_DAYS` | no | Default 30, at most 3650. Raw messages older than this are deleted daily; `0` keeps them forever |
 | `TELEGRAM_ENABLED` | no | Default `false`. Booking and heartbeat alerts to Telegram |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | when Telegram is on | Bot token from @BotFather; the chat or group to post to |
@@ -131,7 +154,7 @@ Copy `.env.example` to `.env`; its comments explain each value. Booleans are `tr
 | `WHATSAPP_SEND_ENABLED` | no | Default `false`. Ban risk; see [Outputs](#outputs) |
 | `TARGET_NUMBER` | when WhatsApp send is on | The one number that receives the messages (digits with country code) |
 | `LLM_ENABLED` | no | Default `false`. Ask OpenAI about messages the rules are unsure of |
-| `OPENAI_API_KEY`, `OPENAI_MODEL` | when the LLM is on | API key, and a model that supports JSON-schema output |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | when the LLM is on; optional for the chat assistant | API key, and a model that supports JSON-schema output (the chat assistant has a default model) |
 | `LLM_CONFIRM_THRESHOLD` | no | Default 0.8. LLM confidence needed to confirm; lower goes to Review |
 
 An enabled output or LLM with a missing setting stops the service at start with one `fatal` log
@@ -182,7 +205,7 @@ Details and response shapes are in [design.md](design.md) section 8.
 
 ## Safety rules
 
-- The WhatsApp session is read-only: no read receipts, no presence, no joining groups, no
+- The collector's WhatsApp session is read-only (the [chat assistant](#chat-assistant) is a separate session that replies): no read receipts, no presence, no joining groups, no
   contact or member fetching beyond the one call `npm run groups` needs. Nothing is sent
   unless you set `WHATSAPP_SEND_ENABLED=true` (see [Outputs](#outputs)).
 - Baileys is an unofficial WhatsApp client. Using it carries some risk of the number being
@@ -253,13 +276,183 @@ column K.
 
 **WhatsApp send** (`WHATSAPP_SEND_ENABLED`, default `false`). Sending from the linked number is
 the main ban risk; leave it off unless you need it. When on, it sends the booking alert only to
-`TARGET_NUMBER` (the code cannot send anywhere else), waits a random 3-8 s before each message,
+`TARGET_NUMBER` (the collector cannot send anywhere else), waits a random 3-8 s before each message,
 sends at most 10 per minute, queues up to 100 more (extras are dropped with a warning) and skips
 a message while the session is not connected. The queue is in memory: a restart drops it (the
 count is logged) and the retries above send those messages again. A message that was still waiting
 in the queue is sent without a label; only one that had already been handed to the socket comes
 labelled as a possible repeat. The target number is logged,
 masked, at start.
+
+## Chat assistant
+
+`npm run chat` starts a second, separate service: approved staff ask ERP questions in a private
+WhatsApp chat and get the answer back. It does not touch the booking collector.
+
+**Ban risk.** It replies to people, which WhatsApp may punish on an unofficial client. Link a spare
+number, never the company's main one.
+
+### On your own number ("Message yourself")
+
+Link your own WhatsApp instead of a spare number and put that number in `CHAT_ALLOWED_NUMBERS`. You then
+talk to the assistant in WhatsApp's "Message yourself" chat; its answers there start with *Assistant*.
+What you write to other people is not read, and `/message` goes out as you.
+
+The ban risk is then on your own number. Not with the official API: it needs a separate number.
+
+### Try it without the ERP
+
+Answers come from made-up sample data (every answer says so), not from the ERP. With `OPENAI_API_KEY` in
+`.env` an AI answers from that data; without it, a keyword search does. **Privacy:** with a key, each
+question goes to OpenAI ([what it sees](#the-ai-and-what-it-sees)).
+`OPENAI_MODEL` is optional (default `gpt-5.6-luna`).
+
+- `npm run chat:try`: in the terminal, as staff, admin, contact or stranger. No WhatsApp, MongoDB or
+  `.env` needed.
+- `npm run chat:standalone`: on real WhatsApp. In `.env` set `MONGODB_URI`, `CHAT_ALLOWED_NUMBERS`,
+  `CHAT_ADMIN_NUMBERS` and, if wanted, `CHAT_CONTACTS`; `ERP_*` are not used. Then scan the QR code
+  with the spare number. The same rules apply as below, and so does the ban risk.
+
+`test/chat-random.test.js` lets random users loose on the bot. For a longer run set `RUNS` and `STEPS`;
+`SEED` repeats one run.
+
+### With the ERP
+
+Set it up:
+
+0. Do steps 1-3 of [Setup on Windows](#setup-on-windows) and set `MONGODB_URI` in `.env`. The ERP
+   backend must be a version that has `POST /v1/ai/whatsapp`, with a real `OPENAI_API_KEY`.
+1. In the ERP backend's `.env`, set `WHATSAPP_BOT_API_KEY` to a random value of 32+ characters
+   (`node -p "require('crypto').randomBytes(32).toString('hex')"`) and restart it. The key can ask as
+   any ERP user with a phone number: keep it as safe as an admin password.
+2. Give each staff member's ERP user their WhatsApp number as phone number (with the country
+   code, e.g. 919876543210). Two users with the same number are refused.
+3. Here, fill in the `CHAT_*` and `ERP_*` lines of `.env` (explained in `.env.example`).
+4. Run `npm run chat` in a real terminal and scan the QR code with the spare number.
+   It is ready when the log says `whatsapp connected`. From an approved phone send `/status`; the
+   answer is `Sending is on`. Then ask a question.
+
+Keep the terminal open: closing it stops the assistant. Ctrl+C stops it, `npm run chat` starts it again
+without a new QR. Do not run it under pm2: pm2 would keep reconnecting an account WhatsApp has blocked.
+
+### On the official Business API
+
+`npm run chat:official` runs the same assistant through Meta's official WhatsApp Business API instead of
+a linked device. Bots are allowed there, so the number is not banned for being one. (`npm run
+chat:official:sample` is the same on sample data, without the ERP.)
+
+1. On developers.facebook.com create an app with the use case "Connect with customers through WhatsApp"
+   and connect a business. Meta gives the app a free test number.
+2. On the app's **API Setup** page: add your own phone as a recipient and verify it; copy the **Phone
+   number ID**. Under **App settings > Basic** copy the **App secret**.
+3. Create a system user token with the permissions `whatsapp_business_messaging` and
+   `whatsapp_business_management` (Meta's Get Started guide, step 5; it expires after 60 days).
+4. Put the four `WA_CLOUD_*` values in `.env` (see `.env.example`), next to `MONGODB_URI` and `CHAT_*`.
+5. Give the webhook a public https address. It listens on `http://127.0.0.1:3100/webhook`; for a trial,
+   `cloudflared tunnel --url http://localhost:3100` prints one (it changes at every start). In production
+   use your reverse proxy.
+6. Start `npm run chat:official`. Then in the app, **WhatsApp > Configuration**: callback URL
+   `https://<your address>/webhook`, verify token = `WA_CLOUD_VERIFY_TOKEN`, and subscribe to `messages`.
+7. From your phone, send `/status` to the business number.
+
+Differences from the linked device:
+
+- People must write to the number first. Free text can only be sent within 24 hours of their last
+  message, so `/message` to a contact who has not written is refused, and its author is told. Template
+  messages (pre-approved by Meta, paid) are not built.
+- Reminders, planned messages and automatic answers reach at most 23 hours ahead and cannot repeat, and there is no daily
+  summary, for the same reason. There is no web search either.
+- Replies are counted by Meta: 1,000 a month per number are free, then each one is charged.
+- A sender who uses a WhatsApp username can arrive without a phone number; the assistant ignores them
+  and logs a warning.
+- Private chats only. Meta's Groups API (groups of at most 8, created by the business) is not used.
+- No 3-8 s delay. The limit of 10 messages a minute stays.
+
+What staff can type:
+
+| Message | What happens |
+|---|---|
+| any question | The ERP answers with that user's own permissions. It remembers the last 3 questions for 30 minutes |
+| `/message Ravi: Your order is ready` | shows you a draft; nothing is sent yet |
+| `send` / `cancel` | sends or drops your draft. A draft expires after 30 minutes, and a new `/message` replaces it. The contact sees only this number, so say who you are; replies from contacts are not passed on |
+| `/remind kal subah saade 9 baje: call the supplier` | reminds you then. `every day 9am` and `har somvar subah 10 baje` repeat |
+| `/message Ravi, tomorrow 9am: text` | a draft that goes out at that time once you approve it |
+| `/nag 5pm: medicine` | the same as `/remind`, then again every 15 minutes, up to 8 times, until you write `done` or `ho gaya` |
+| `/auto every day 9am: yarn stock kitna hai` | looks it up at that time and sends you the answer (at most 10 per person) |
+| `/list`, `/delete 2` | your reminders, planned messages and automatic answers; drops number 2 |
+| `/task friday: collect payment from Ravi`, `/tasks`, `/done 2` | your to-do list, private to you. The first task switches on a daily summary at 9 am |
+| `/summary 8:30 am`, `/summary off` | when the daily summary comes; none is sent when nothing is pending |
+| `/note Ravi only wants cotton`, `/notes`, `/forget 2` | what it remembers for you, private to you |
+| `/web cotton yarn rate today` | searches the internet and gives the links |
+
+With `OPENAI_API_KEY` set, all of these also work in plain words ("Ravi se friday tak payment lena hai", "yaad
+rakhna...", "roz subah 9 baje yarn stock bhejo"), except `/message` and the commands below.
+
+| Message | What happens |
+|---|---|
+| `/pause` | stops all sending at once, for everybody, also after a restart |
+| `/status` | is sending on, and how many numbers are blocked |
+| `/resume`, `/block 919876543210`, `/unblock 919876543210` | admins only |
+
+### English, Hindi and Hinglish
+
+- Times: `kal shaam sava 5 baje`, `2 ghante baad`, `कल सुबह साढ़े 9 बजे`. Hindi in Roman letters is matched by
+  sound, so sawa / savaa, sade / sadhe / sarhe and pone / pauney all work (`backend/chat/when.js`). A word it
+  does not know, or a time without morning or evening, is asked about and never guessed. So is midnight
+  (`raat 12 baje`): people mean different dates by it. Every confirmation shows the time as understood.
+- `bhejo`, `bhej do`, `भेजो` approve a draft like `send`; `mat bhejo`, `मत भेजो`, `रद्द करो` drop it. "haan", "ok"
+  and "yes" do neither: while a draft waits, they get "not sent yet".
+- Everyday replies come in the language the person last wrote in. Admin commands, delivery reports, `/help`
+  and rare errors are in English.
+- In plain words, the AI finds the day; the clock time is read from the person's own words by `when.js`.
+
+### The AI, and what it sees
+
+With `OPENAI_API_KEY` set, also when running with the ERP, an AI works out what each message wants and starts at most one
+action; the code does it and words the reply. Without a key every question goes straight to the ERP, and the rest needs
+the `/` commands.
+
+- **Privacy:** each message goes to OpenAI with the last few messages (the ERP's answers included) and that person's own
+  open tasks, notes and reminders, but without their phone number, and with storing turned off.
+- Web search: a second AI gets only the search words, never notes or company data. Names from `CHAT_CONTACTS` and numbers
+  the person did not just write are taken out, and the reply shows the words used. Other names are kept out by instruction
+  only. What a page says is not kept in the conversation. At most 10 searches an hour per person; OpenAI charges extra
+  for each. Not available on the official API, where Meta does not allow general AI assistants.
+- Passwords, PINs, OTPs and card numbers that are typed are recognised by their form, refused, and not sent to an AI. That
+  catches the usual ways of writing them, not every one, and voice notes and photos reach OpenAI before they can be checked.
+- An automatic answer can only look things up. It cannot watch for something ("tell me when yarn is below 50 kg").
+
+### Voice notes, photos and PDFs
+
+With `OPENAI_API_KEY` set (also when running with the ERP), staff can send a voice note (up to 5 minutes), a photo
+(5 MB) or a PDF (10 MB), with a question as caption if they like. It is turned into text and asked like a typed
+question; for a voice note the reply starts with what was heard. In `npm run chat:try`: `file C:\folder\bill.jpg total?`
+
+- **Privacy:** the file goes to OpenAI. Nothing is saved on disk here. Without a key, only text is read.
+- They cannot run commands or approve a draft: that must be typed. A spoken "mat bhejo" does drop it. A photo or PDF can
+  add a task, note or reminder if its caption asks for that, but never change or remove one.
+- Files of strangers and blocked numbers, and anything sent during a pause, are not downloaded.
+- A misheard word or an unreadable digit is possible: check amounts that matter.
+
+What it guarantees:
+
+- Only `CHAT_ALLOWED_NUMBERS` get an answer, and only people in `CHAT_CONTACTS` can be messaged.
+  Other chats, groups and blocked numbers are dropped before their text is looked at. (WhatsApp still
+  delivers those messages to the linked device; the service ignores them.)
+- The AI cannot message anyone else. It can only change the tasks, notes and reminders of the person asking. Drafts are made and approved only by what a person types.
+- While paused, only the replies to `/pause`, `/status` and the admin commands go out. Questions asked
+  during a pause are not answered later.
+
+Limits: private chats only; no videos, stickers or Office files. Messages older than 2 minutes (sent while it was offline) are
+ignored, except `/pause`, which counts for 24 hours. Per person: 10 messages a minute, 30 questions an hour, 3 waiting. All sends share the
+3-8 s delay and 10 per minute. Drafts and history are in memory, so a restart clears them; tasks and notes (100 each per person), reminders, planned messages and automatic answers (50
+together) are in MongoDB and survive it. They only go out while the assistant runs: a late reminder says when it was
+due, a message to a contact more than 15 minutes late is not sent and its author is told; the ERP
+may keep every question and answer: tell staff. It stops
+when WhatsApp logs it out or blocks it, and there is no Telegram alert for that: watch the terminal.
+
+If it stops with `logged_out`: rename the `CHAT_AUTH_DIR` folder, run `npm run chat` and scan again. With
+`blocked`, do not link again; check WhatsApp on the phone. Leave the collector and `AUTH_DIR` alone.
 
 ## Booking detection and samples
 
@@ -301,6 +494,8 @@ With Telegram enabled, the heartbeat (every 5 minutes) sends:
   08:00 and 23:00 IST (the night does not count), then nothing until a message arrives;
 - one alert when WhatsApp has not been connected for `SESSION_DOWN_ALERT_MINUTES`, and one when
   it is back;
+- the same two alerts for MongoDB, plus one (at most hourly) when the service cannot start because
+  MongoDB is unreachable;
 - an immediate alert for a stop status (`logged_out`, `replaced`, `blocked`, `needs_link`).
 
 An alert Telegram did not accept is retried at the next check. With Telegram off, each alert
@@ -443,7 +638,8 @@ copies it can read the groups as you.
   is damaged. That is not a replacement for an off-machine backup.
 
 If MongoDB is down when a message arrives, the message is saved to `spool/raw.jsonl` and stored
-automatically once MongoDB is back. Lines that can't be read are moved to
+automatically once MongoDB is back. The same file keeps messages that were still being stored when the
+service was stopped. Lines that can't be read are moved to
 `spool/raw.rejected.jsonl` for you to look at.
 
 ## Re-link after a logout
@@ -458,6 +654,8 @@ automatically once MongoDB is back. Lines that can't be read are moved to
 The service stops connecting to WhatsApp, logs one `fatal` line naming the status
 (`pm2 logs booking-collector`) and sends a Telegram alert if Telegram is enabled. The web dashboard keeps running; `/health` reports the status as
 `whatsapp.status`.
+
+This section is about the collector. For the chat assistant see the end of [Chat assistant](#chat-assistant).
 
 ### logged_out
 

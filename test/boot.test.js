@@ -44,6 +44,12 @@ test('boot: MongoDB unreachable is one fatal line without the URI or its passwor
   assert.doesNotMatch(out, /s3cretPW/)
 })
 
+test('boot: the chat assistant without its settings stops with one fatal line, before WhatsApp', async (t) => {
+  const { code, out } = await boot(t, { MONGODB_URI: 'mongodb://127.0.0.1:1/x' }, fileURLToPath(new URL('../backend/chat/index.js', import.meta.url)))
+  assert.equal(code, 1)
+  assert.match(JSON.parse(out.trim()).msg, /^CHAT_ALLOWED_NUMBERS: .*See \.env\.example\.$/)
+})
+
 // Entry points that import config.js: a malformed variable is one fatal line naming it, not a stack trace.
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 for (const [entry, env, name] of [

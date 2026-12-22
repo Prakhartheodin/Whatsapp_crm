@@ -58,6 +58,13 @@ export const config = {
   llmEnabled: bool('LLM_ENABLED'),
   openaiApiKey: env.OPENAI_API_KEY || '',
   openaiModel: env.OPENAI_MODEL || '',
+  // Chat assistant (npm run chat; checked by chat/settings.js, so the collector ignores them)
+  chatAuthDir: path.resolve(root, env.CHAT_AUTH_DIR || 'auth-chat'),
+  chatAllowedNumbers: list(env.CHAT_ALLOWED_NUMBERS),
+  chatAdminNumbers: list(env.CHAT_ADMIN_NUMBERS),
+  chatContacts: list(env.CHAT_CONTACTS),
+  erpApiUrl: env.ERP_API_URL || '',
+  erpApiKey: env.ERP_API_KEY || '',
   llmConfirmThreshold: env.LLM_CONFIRM_THRESHOLD ? Number(env.LLM_CONFIRM_THRESHOLD) : 0.8,
 }
 

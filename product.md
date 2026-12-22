@@ -5,6 +5,9 @@ A small Node.js service that listens (read-only) to 4 WhatsApp groups, picks out
 car/taxi booking messages, turns them into structured rows, removes duplicates,
 and shows them in one web dashboard with Excel export.
 
+It also holds a second, separate service: a chat assistant that answers approved staff's stock and order
+questions on its own WhatsApp number (README, "Chat assistant"). The rest of this file is about the collector.
+
 ## Why
 Bookings are posted free-form (English, Hindi, Hinglish) across 4 busy groups.
 Following all four by hand means bookings get missed. The goal is **one clean,
