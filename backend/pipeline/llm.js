@@ -1,5 +1,5 @@
 import { contactOf, phonesIn } from './extractor.js'
-import { FARE_MIN, FARE_MAX, FIELD_MAX_CHARS } from './rules.js'
+import { FARE_MIN, FARE_MAX, FIELD_MAX_CHARS, PAST_TRIP_GRACE_MIN } from './rules.js'
 
 const ENDPOINT = 'https://api.openai.com/v1/chat/completions'
 const TIMEOUT_MS = 15_000
@@ -58,7 +58,7 @@ function validate(content, message, receivedAt) {
     fields: {
       pickup: text(o.pickup),
       drop: text(o.drop),
-      tripDateTime: trip && trip >= t0 - DAY && trip <= t0 + 366 * DAY ? trip : null,
+      tripDateTime: trip && trip >= t0 - PAST_TRIP_GRACE_MIN * 60_000 && trip <= t0 + 366 * DAY ? trip : null,
       carType: text(o.carType),
       fare: o.fare !== null && o.fare >= FARE_MIN && o.fare <= FARE_MAX ? o.fare : null,
       contact: contact && phonesIn(message).includes(contact) ? contact : null,

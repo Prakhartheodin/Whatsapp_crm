@@ -257,3 +257,26 @@ test('heartbeat: an alert with an unknown outcome (Telegram timeout) is not coun
   assert.equal(s.alerts.length, 2)
   assert.deepEqual(hb.state().lastAlertAt, ist(12, 5))
 })
+
+test('heartbeat: MongoDB down for N minutes alerts once, then once when it is back; a short drop is silent', async () => {
+  const alerts = []
+  let t = ist(2) // also outside the quiet-groups window
+  let up = false
+  const hb = createHeartbeat({
+    config: { heartbeatMinutes: 120, sessionDownAlertMinutes: 10 },
+    getLastMessageAt: async () => { throw new Error('mongo down') },
+    getWaStatus: () => ({ status: 'open', since: ist(0) }),
+    isDbUp: () => up, alert: async (text) => { alerts.push(text); return true }, now: () => t, logger,
+  })
+  const at = async (m, state) => { t = ist(2, m); up = state; await hb.check() }
+  await at(0, false)
+  await at(5, true)
+  assert.equal(alerts.length, 0)
+  for (const m of [10, 15, 20, 25]) await at(m, false)
+  assert.equal(alerts.length, 1)
+  assert.match(alerts[0], /MongoDB/)
+  await at(30, true)
+  await at(35, true)
+  assert.equal(alerts.length, 2)
+  assert.match(alerts[1], /connected again/)
+})

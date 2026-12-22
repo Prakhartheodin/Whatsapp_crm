@@ -115,3 +115,11 @@ test('fake Booking model refuses operators it does not implement', () => {
   assert.throws(() => fakeBooking([{ a: 1 }]).find({ a: { $in: [1] } }), /unsupported/)
   assert.throws(() => fakeBooking([{ a: 1 }]).find({ $or: [] }), /unsupported/)
 })
+
+test('findDuplicate: the same car written differently is one booking, another car is not', async () => {
+  const s = bookings[0]
+  const Booking = fakeBooking([rowOf(s, { carType: 'Wagon R' })])
+  for (const [carType, same] of [['wagonr', true], ['WAGON-R', true], ['Innova', false]]) {
+    assert.equal(Boolean(await findDuplicate(Booking, { ...candidateOf(s), carType })), same, carType)
+  }
+})

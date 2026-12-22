@@ -293,3 +293,12 @@ test('outbox: such a claim still undelivered after 7 days is given up and counte
   assert.ok(s.doc(1).givenUp.telegram)
   assert.deepEqual(await s.box.counts(), { outputsPending: 0, outputsFailed: 1 })
 })
+
+test('outbox: a booking undone before its first delivery sends nothing; confirmed again it is delivered', async () => {
+  const s = rig([booking(1, { status: 'review', wanted: undefined })])
+  await s.box.deliver({ id: id(1) })
+  assert.deepEqual(s.calls, [])
+  s.doc(1).status = 'confirmed'
+  await s.box.run()
+  assert.deepEqual(s.calls.sort(), ['1:sheets+c', '1:telegram'])
+})

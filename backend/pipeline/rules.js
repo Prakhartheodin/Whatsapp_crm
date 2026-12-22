@@ -50,6 +50,10 @@ export const DAY_WORD = anyWord(Object.keys(DAY_WORDS))
 // TODO(samples): a 1-day-ahead word ("kal", "tomorrow") sent from midnight until this hour IST may mean the
 // coming morning or the day after: the date is left empty (ambiguous).
 export const TOMORROW_AMBIGUOUS_UNTIL_HOUR = 4
+export const TONIGHT = anyWord(['tonight'])
+// TODO(samples): a stated trip time more than this far before the message is a mistake or misread: left empty.
+// "tonight 1 am" is the exception: before TOMORROW_AMBIGUOUS_UNTIL_HOUR it means the coming night.
+export const PAST_TRIP_GRACE_MIN = 60
 // TODO(samples): weekday names, index 0 = Sunday.
 export const WEEKDAYS = [['sunday', 'ravivar', 'itwar'], ['monday', 'somvar'], ['tuesday', 'mangalvar'],
   ['wednesday', 'budhvar'], ['thursday', 'guruvar'], ['friday', 'shukravar'], ['saturday', 'shanivar']]
@@ -65,6 +69,10 @@ export const ADDRESS_WORDS = ['flat', 'house', 'house no', 'h.no', 'h no', 'hno'
 const NOT_ADDRESS = `(?<!(?:^|[^\\p{L}\\p{N}])(?:${alt(ADDRESS_WORDS)})[\\s.:#-]*)`
 export const NUMERIC_DATE = new RegExp(`${NOT_ADDRESS}(?<![\\p{N}/.-])(\\d{1,2})\\/(\\d{1,2})(?:\\/(\\d{4}|\\d{2}))?(?![\\p{N}/])|(?<![\\p{N}/.-])(\\d{1,2})([-.])(\\d{1,2})\\5(\\d{4}|\\d{2})(?![\\p{N}.-])`, 'iu')
 export const TEXT_DATE = new RegExp(`(?<!\\p{N})(\\d{1,2})(?:st|nd|rd|th)?\\s*(${alt(MONTH_NAMES)})(?![\\p{L}\\p{N}])`, 'iu')
+// TODO(samples): "24x7" or "24/7 service" means round the clock, not 24 July; it is cut out first. A bare "24/7"
+// is that date only when 24 July is at most this many days away, else ambiguous (date left empty).
+export const ROUND_THE_CLOCK = new RegExp(`(?<![\\p{N}/.-])24\\s*(?:[x×*]\\s*7(?!\\p{N})|[/-]\\s*7\\s*(?:${alt(['service', 'services', 'available', 'support', 'open', 'helpline'])})(?![\\p{L}\\p{N}]))`, 'iu')
+export const JULY_24_MAX_DAYS = 30
 // TODO(samples): an explicit date up to this many days in the past is a mistake, not next year: left empty.
 export const PAST_DATE_GRACE_DAYS = 7
 // TODO(samples): words after a number range that make it a count, not a date ("6-7 seater", "2-3 log", "7-8 hrs").
@@ -111,8 +119,10 @@ const SEP = ';\\n.!?:'
 // (?<=\S): start only at the end of a word, so a long whitespace run is not rescanned from every position.
 const ROUTE_SEP = '(?:(?<=\\S)\\s+(?:to|se)\\s+|(?<=\\S)\\s*(?:->|→)\\s*)'
 export const ROUTE_WORD = new RegExp(ROUTE_SEP, 'iu') // a place containing one is two routes run together: ambiguous
-export const PICKUP_LABEL = new RegExp(`(?<!\\p{L})pick\\s*-?\\s*up(?:\\s+(?:point|from|location))?\\s*[:-]?\\s*([^${SEP}]+?)\\s*(?=[${SEP}]|(?<!\\p{L})drop(?!\\p{L})|$)`, 'iu')
-export const DROP_LABEL = new RegExp(`(?<!\\p{L})drop(?:\\s+(?:point|location|at|to))?\\s*[:-]?\\s*([^${SEP}]+?)\\s*(?=[${SEP}]|(?<!\\p{L})pick\\s*-?\\s*up(?!\\p{L})|$)`, 'iu')
+// "Pickup time 6 am" and "Pickup 6 am" + a line "Drop: Agra" name no pickup: the label is skipped.
+const notPlace = (other) => `(?![\\s:-]*(?:time|timing|date|${other})(?!\\p{L}))`
+export const PICKUP_LABEL = new RegExp(`(?<!\\p{L})pick\\s*-?\\s*up(?:\\s+(?:point|from|location))?\\s*[:-]?\\s*${notPlace('drop')}([^${SEP}]+?)\\s*(?=[${SEP}]|(?<!\\p{L})drop(?!\\p{L})|$)`, 'iu')
+export const DROP_LABEL = new RegExp(`(?<!\\p{L})drop(?:\\s+(?:point|location|at|to))?\\s*[:-]?\\s*${notPlace('pick\\\\s*-?\\\\s*up')}([^${SEP}]+?)\\s*(?=[${SEP}]|(?<!\\p{L})pick\\s*-?\\s*up(?!\\p{L})|$)`, 'iu')
 // The outer spaces must not match "\n" (a separator): `\s*` there made this cubic on runs of cut fields
 // (4000 chars took ~10 s). Keep [^\S\n]* when editing.
 export const ROUTE = new RegExp(`(?:^|[${SEP}])[^\\S\\n]*(?:from\\s+)?([^${SEP}]+?)${ROUTE_SEP}([^${SEP}]+?)[^\\S\\n]*(?=[${SEP}]|$)`, 'iu')

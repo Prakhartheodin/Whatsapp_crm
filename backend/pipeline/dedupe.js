@@ -41,6 +41,8 @@ const sameText = (a, b) => {
   return n(a) !== '' && n(a) === n(b)
 }
 const differ = (a, b) => a != null && b != null && a !== b
+// The LLM writes car types its own way: "Wagon R", "wagonr" and "WagonR" are one car.
+const car = (s) => s?.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 
 /**
  * The earliest non-rejected booking within +-24 h that `candidate` duplicates (design.md section 7), or null.
@@ -54,7 +56,7 @@ export async function findDuplicate(Booking, c) {
     receivedAt: { $gte: new Date(t - WINDOW), $lte: new Date(t + WINDOW) },
   }).sort({ receivedAt: 1 }).lean()
   return near.find((b) => {
-    if (differ(b.carType, c.carType) || differ(b.fare, c.fare)) return false
+    if (differ(car(b.carType), car(c.carType)) || differ(b.fare, c.fare)) return false
     const bothTimes = b.tripDateTime != null && c.tripDateTime != null
     if (bothTimes && Math.floor(+b.tripDateTime / MIN) !== Math.floor(+c.tripDateTime / MIN)) return false
     // A missing trip time (or contact) proves little: then only an exact repost of the text counts.

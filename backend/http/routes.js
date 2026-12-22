@@ -128,15 +128,16 @@ export function createRoutes({ models: { Booking, RawMessage, IngestKey }, confi
   }
 
   r.post('/api/bookings/:id/confirm', async (req, res) => {
-    const doc = await transition(req, res, { status: 'review' }, { status: 'confirmed' })
+    const id = req.params.id
+    // Confirmed before (then undone): its outputs were claimed then, so they are not started again.
+    const again = /^[0-9a-f]{24}$/i.test(id) && Boolean(await Booking.exists({ _id: id, outputsSentAt: { $ne: null } }))
+    // The claim (outputsSentAt) is in the same write as the status: a crash right after it cannot lose the
+    // outputs. jobs/outbox.js retries what is missing, per output, never re-sending a delivered one.
+    const doc = await transition(req, res, { status: 'review', ...(!again && { outputsSentAt: null }) },
+      { status: 'confirmed', ...(!again && { outputsSentAt: new Date() }) })
     if (!doc) return
     const item = toBooking(doc)
-    // outputsSentAt is claimed atomically, so outputs fire once per booking even across undo + confirm;
-    // status in the filter: an undo landing between the two writes must not fire them.
-    // A failed send or a crash after the claim is retried by jobs/outbox.js, per output, never re-sending a delivered one.
-    const claimed = !doc.outputsSentAt &&
-      (await Booking.updateOne({ _id: doc._id, status: 'confirmed', outputsSentAt: null }, { $set: { outputsSentAt: new Date() } })).modifiedCount === 1
-    if (claimed) {
+    if (!again) {
       Promise.resolve().then(() => onConfirmed(item)).catch((err) => logger.error({ err, bookingId: item.id }, 'outputs failed'))
     }
     res.json({ item })

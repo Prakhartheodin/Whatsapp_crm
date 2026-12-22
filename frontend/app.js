@@ -571,6 +571,9 @@ reviewMore.addEventListener('click', async () => {
   }
 })
 
+// A decision moves a booking in or out of the Bookings list and changes its Raw tag: reload both when next shown.
+const listsChanged = () => { bookings.invalidate(); raw.invalidate() }
+
 function reviewCard(b) {
   const error = el('p', { class: 'form-error' })
   const confirm = el('button', { type: 'button', class: 'primary', text: "It's a booking" })
@@ -602,6 +605,7 @@ function reviewCard(b) {
       await api(`/api/bookings/${encodeURIComponent(b.id)}/${action}`, { method: 'POST', body: {} })
     } catch (e) {
       if (e.status === 409) { // decided elsewhere: the card is out of date either way
+        listsChanged()
         removeCard().focus()
         showToast('Already decided elsewhere. Removed from Review.')
         return
@@ -610,6 +614,7 @@ function reviewCard(b) {
       confirm.disabled = reject.disabled = false
       return
     }
+    listsChanged()
     const focusBack = removeCard()
     const confirmed = action === 'confirm'
     showToast(confirmed ? 'Marked as booking' : 'Marked as not a booking',
@@ -618,6 +623,8 @@ function reviewCard(b) {
         reviewDecisions += 1
         try {
           await api(`/api/bookings/${encodeURIComponent(b.id)}/undo`, { method: 'POST', body: {} })
+          listsChanged()
+          if (current === 'bookings' || current === 'raw') screens[current].show()
           showToast('Moved back to Review')
         } catch (e) {
           showToast(`Couldn't undo: ${e.message}`)

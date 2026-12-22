@@ -32,6 +32,10 @@ function day(y, m, d) {
 // Day-first explicit date; without a year, the next such day on or after today
 // (a day only a few days past is a mistake, not next year: null).
 function explicitDay(today, d, m, y) {
+  if (!y && +d === 24 && m === 6) { // "24/7"
+    const ahead = day(new Date(today).getUTCFullYear(), m, 24) - today
+    if (ahead < 0 || ahead > R.JULY_24_MAX_DAYS * DAY) return null
+  }
   if (y) return day(y.length === 2 ? 2000 + +y : +y, m, +d)
   const thisYear = new Date(today).getUTCFullYear()
   const ms = day(thisYear, m, +d)
@@ -84,6 +88,8 @@ export function extract(text, receivedAt) {
       const n = Number(v.replace(/,/g, ''))
       return n >= R.FARE_MIN && n <= R.FARE_MAX ? n : null
     }))
+  const tonight = R.TONIGHT.test(s.text)
+  cut(s, R.ROUND_THE_CLOCK, () => 0)
   const date = only([
     ...cut(s, R.NUMERIC_DATE, (m) => explicitDay(today, m[1] ?? m[4], +(m[2] ?? m[6]) - 1, m[3] ?? m[7])),
     ...cut(s, R.TEXT_DATE, (m) => explicitDay(today, m[1], R.MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()))),
@@ -108,7 +114,10 @@ export function extract(text, receivedAt) {
   if (time != null && date !== null && !unreadDate) {
     tripDateTime = new Date((date ?? today) + time * MIN - IST)
     // a time without a date is its next occurrence at or after receivedAt (to the minute)
-    if (date === undefined && tripDateTime.getTime() < Math.floor(t0 / MIN) * MIN) tripDateTime = new Date(tripDateTime.getTime() + DAY)
+    const late = Math.floor(t0 / MIN) * MIN - tripDateTime.getTime()
+    if (date === undefined ? late > 0 : tonight && time < R.TOMORROW_AMBIGUOUS_UNTIL_HOUR * 60 && late > R.PAST_TRIP_GRACE_MIN * MIN) {
+      tripDateTime = new Date(tripDateTime.getTime() + DAY)
+    } else if (late > R.PAST_TRIP_GRACE_MIN * MIN) tripDateTime = null
   }
 
   const carType = only(cut(s, R.CAR_TYPE, (m) => R.CAR_TYPES.find((c) => c.toLowerCase() === m[0].toLowerCase().replace(/\s+/g, ' '))))

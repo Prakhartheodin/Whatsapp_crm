@@ -5,17 +5,19 @@ const DAY = 86_400_000
 const STOP = new Set(['logged_out', 'replaced', 'blocked', 'needs_link'])
 
 /**
- * Quiet-groups and session-down alerts. alert(text) -> true when delivered; an undelivered
+ * Quiet-groups, session-down and MongoDB-down alerts. alert(text) -> true when delivered; an undelivered
  * alert is retried on the next check. alert = null (no channel, Telegram off): each alert is
  * only logged, once. getLastMessageAt() -> Promise<Date | null>.
  */
-export function createHeartbeat({ config, getLastMessageAt, getWaStatus, alert, now = () => new Date(), logger }) {
+export function createHeartbeat({ config, getLastMessageAt, getWaStatus, isDbUp = () => true, alert, now = () => new Date(), logger }) {
   const minutes = config.heartbeatMinutes
   let quiet = false
   let lastAlertAt = null
   let quietAlertedFor // `${last message}|${day}` the quiet alert was sent for: re-arms on a new message or a new day
   let downSince = null // first time seen not open (waState.since moves on every reconnect attempt)
   let downAlerted = null // status the down alert was sent for
+  let dbDownSince = null
+  let dbAlerted = false
   let lastLogged // an alert retried every check (Telegram down/disabled) is logged at warn once
   let timer
 
@@ -44,6 +46,20 @@ export function createHeartbeat({ config, getLastMessageAt, getWaStatus, alert, 
     }
   }
 
+  async function checkDb(t) {
+    if (isDbUp()) {
+      if (dbAlerted && !(await send('MongoDB is connected again. Messages kept on disk are being stored.'))) return
+      dbDownSince = null
+      dbAlerted = false
+      return
+    }
+    dbDownSince ??= t
+    if (!dbAlerted && t - dbDownSince >= config.sessionDownAlertMinutes * 60_000 &&
+      await send(`MongoDB has been unreachable since ${ist(dbDownSince)} IST. New messages are kept on disk; no bookings or booking alerts until it is back.`)) {
+      dbAlerted = true
+    }
+  }
+
   async function checkQuiet(t) {
     const local = t + IST_MS
     const minute = Math.floor((local % DAY) / 60_000)
@@ -64,7 +80,7 @@ export function createHeartbeat({ config, getLastMessageAt, getWaStatus, alert, 
 
   async function runCheck() {
     const t = now().getTime()
-    for (const step of [checkSession, checkQuiet]) {
+    for (const step of [checkSession, checkDb, checkQuiet]) {
       try {
         await step(t)
       } catch (err) {

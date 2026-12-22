@@ -217,3 +217,29 @@ test('extractor: car type and places', () => {
   const two = e('Delhi to Agra, Agra to Mathura')
   assert.deepEqual([two.pickup, two.drop], [null, null]) // two routes: ambiguous
 })
+
+test('extractor: "tonight 1 am" is the coming night; a stated time already past is left empty', () => {
+  const t = (text, sent) => iso(extract(text, at(`2026-12-22T${sent}:00+05:30`)).tripDateTime)
+  assert.equal(t('tonight 1 am', '22:00'), iso(at('2026-12-23T01:00:00+05:30')))
+  assert.equal(t('tonight 1 am', '00:30'), iso(at('2026-12-22T01:00:00+05:30')))
+  assert.equal(t('tonight 11 pm', '22:00'), iso(at('2026-12-22T23:00:00+05:30')))
+  assert.equal(t('aaj 6 am', '22:00'), null)
+  assert.equal(t('today 9 am', '09:10'), iso(at('2026-12-22T09:00:00+05:30'))) // just past: still meant
+})
+
+test('extractor: "24/7" is round the clock, not 24 July, unless 24 July is near', () => {
+  const t = (text, sent = '2026-12-22') => iso(extract(text, at(`${sent}T10:00:00+05:30`)).tripDateTime)
+  assert.equal(t('24/7 service, 6 pm'), iso(at('2026-12-22T18:00:00+05:30')))
+  assert.equal(t('24x7 taxi 6 pm'), iso(at('2026-12-22T18:00:00+05:30')))
+  assert.equal(t('cabs 24/7, 6 pm'), null) // which one is meant is a guess
+  assert.equal(t('24/7 6 pm', '2026-07-20'), iso(at('2026-07-24T18:00:00+05:30')))
+  assert.equal(t('24/7/2027 6 pm'), iso(at('2027-07-24T18:00:00+05:30')))
+})
+
+test('extractor: "Pickup time" or an empty Pickup line is not a place', () => {
+  const p = (text) => { const e = extract(text, at('2026-12-22T10:00:00+05:30')); return [e.pickup, e.drop] }
+  assert.deepEqual(p('Pickup time 6 am kal\nPickup: Delhi\nDrop: Agra'), ['Delhi', 'Agra'])
+  assert.deepEqual(p('Pickup date: 24/12\nPickup Delhi\nDrop time 9 pm\nDrop Agra'), ['Delhi', 'Agra'])
+  assert.deepEqual(p('Pickup time 6 am kal Delhi to Agra'), ['Delhi', 'Agra'])
+  assert.deepEqual(p('Pickup 6 am\nDrop: Agra'), [null, 'Agra'])
+})

@@ -374,6 +374,19 @@ test('pipeline: a confirmed copy promotes a Review row once, fills its gaps, fir
   assert.equal(s.confirmed[0].carType, 'Sedan') // outputs see the promoted row
 })
 
+test('pipeline: confirmed and the outputs claim are one write, for a new booking and for a promoted one', async () => {
+  const s = setup()
+  const writes = []
+  const { create, findOneAndUpdate } = s.Booking
+  s.Booking.create = (doc) => { writes.push(doc); return create(doc) }
+  s.Booking.findOneAndUpdate = (f, u, o) => { writes.push(u.$set); return findOneAndUpdate(f, u, o) }
+  const send = (rawText, m) => s.p.processMessage({ source: 'g', rawText, receivedAt: new Date(`2026-11-20T09:0${m}:00+05:30`) })
+  await send('Delhi to Agra 6 am 9876543210', 0) // review
+  await send('Delhi to Agra 6 am, Sedan, Rs 2500, 9876543210', 1) // promotes it
+  await send('Noida to Jaipur kal 7 am, Innova, Rs 5000, 9811122233', 2) // confirmed at once
+  assert.deepEqual(writes.map((w) => [w.status, w.outputsSentAt instanceof Date]), [['review', false], ['confirmed', true], ['confirmed', true]])
+})
+
 test('pipeline: a Review row the admin put back is not promoted', async () => {
   const s = setup()
   const a = await s.p.processMessage({ source: 'g1', rawText: 'Delhi to Agra 6 am 9876543210', receivedAt: new Date('2026-11-20T09:00:00+05:30') })

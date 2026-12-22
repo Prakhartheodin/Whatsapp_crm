@@ -27,8 +27,8 @@ const nodeEnv = env.NODE_ENV || 'development'
 export const config = {
   nodeEnv,
   port: int('PORT', 3000),
-  // Production sits behind a reverse proxy on the same machine.
-  host: env.HOST || (nodeEnv === 'production' ? '127.0.0.1' : '0.0.0.0'),
+  // This machine only (production: behind a reverse proxy on it). HOST=0.0.0.0 opens it to the network.
+  host: env.HOST || '127.0.0.1',
   // Checked at service start (index.js), not here, so scripts and tests can import config without them.
   apiToken: env.API_TOKEN || '',
   sessionSecret: env.SESSION_SECRET || '',

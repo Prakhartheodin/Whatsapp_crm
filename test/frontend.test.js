@@ -92,6 +92,8 @@ test('isGroupQuiet: only inside the IST heartbeat window, only with a threshold'
   assert.equal(isGroupQuiet(last('09:00'), 120, '08:00', '23:00', at('23:30')), false) // after the window
   assert.equal(isGroupQuiet(last('01:00'), 120, '08:00', '23:00', at('07:59')), false) // before the window
   assert.equal(isGroupQuiet(null, 120, '08:00', '23:00', at('12:00')), true) // never heard from
+  assert.equal(isGroupQuiet(last('01:00'), 120, '08:00', '23:00', at('08:05')), false) // the night does not count
+  assert.equal(isGroupQuiet(last('01:00'), 120, '08:00', '23:00', at('10:00')), true)
   assert.equal(isGroupQuiet(null, 0, '08:00', '23:00', at('12:00')), false) // no threshold
   assert.equal(isGroupQuiet(null, undefined, undefined, undefined, at('12:00')), false)
 })

@@ -21,12 +21,13 @@ const STOP = {
 }
 
 const see = (status) => `See README.md, "What each stop status means" > ${status}.`
-const STOP_HELP = {
-  logged_out: `WhatsApp unlinked this device. Not reconnecting. Stop the service, move the auth folder (AUTH_DIR) aside, run \`npm run groups\` in a terminal to link again, then start the service. ${see('logged_out')}`,
-  replaced: `Another process or device opened this same session (a second copy of the service, or \`npm run groups\` while the service runs). Not reconnecting. Stop the other one, then restart this service. No re-link needed. ${see('replaced')}`,
+// `link`: the command that links this session (`npm run groups`; the chat assistant links with `npm run chat`).
+const stopHelp = (link) => ({
+  logged_out: `WhatsApp unlinked this device. Not reconnecting. Stop the service, move the auth folder (${config.authDir}) aside, run \`${link}\` in a terminal to link again, then start the service. ${see('logged_out')}`,
+  replaced: `Another process or device opened this same session (a second copy of the service, or \`${link}\` while the service runs). Not reconnecting. Stop the other one, then restart this service. No re-link needed. ${see('replaced')}`,
   blocked: `WhatsApp refused this account (403). Not reconnecting. Do NOT re-link: the account is restricted. Check WhatsApp on the phone. ${see('blocked')}`,
-  needs_link: `No linked WhatsApp session, and no terminal to show a QR or pairing code in. Stop pm2 (\`pm2 stop booking-collector\`), run \`npm run groups\` in a terminal to link, then start pm2 again. ${see('needs_link')}`,
-}
+  needs_link: `No linked WhatsApp session, and no terminal to show a QR or pairing code in. Stop this service, run \`${link}\` in a terminal to link, then start it again. ${see('needs_link')}`,
+})
 
 /** Pure decision after a close: { stop: status } or { delay: ms, attempt: next attempt count }. */
 export function nextStep(code, attempt, rand = Math.random()) {
@@ -73,7 +74,7 @@ async function jsonState(file) {
 }
 
 /** False when creds.json is damaged and no valid backup exists (never silently start a new identity). */
-async function prepareAuthDir() {
+export async function prepareAuthDir() {
   await fs.mkdir(config.authDir, { recursive: true, mode: 0o700 })
   await fs.chmod(config.authDir, 0o700).catch(() => {}) // no-op on Windows
   if ((await jsonState(credsFile())) !== 'bad') return true
@@ -85,20 +86,20 @@ async function prepareAuthDir() {
   return false
 }
 
-async function backupCreds() {
+export async function backupCreds() {
   const text = await fs.readFile(credsFile(), 'utf8')
   JSON.parse(text) // never back up a damaged file
   await fs.writeFile(backupFile(), text, { mode: 0o600 })
 }
 
-function stop(status, handlers, details = {}, message = STOP_HELP[status]) {
+function stop(status, handlers, details = {}, message = stopHelp(handlers.linkCommand ?? 'npm run groups')[status]) {
   setStatus(status)
   logger.fatal({ ...details, status }, message)
   handlers.onStop?.(status)
 }
 
 /**
- * @param {{ onSocket?: (sock) => void, onOpen?: (sock) => void, onStop?: (status: string) => void }} handlers
+ * @param {{ onSocket?: (sock) => void, onOpen?: (sock) => void, onStop?: (status: string) => void, linkCommand?: string }} handlers
  * onSocket runs for every new socket (attach event listeners there). onStop runs once per stop status
  * (index.js runs the heartbeat check there, which sends the Telegram alert).
  */

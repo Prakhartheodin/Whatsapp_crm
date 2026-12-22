@@ -107,7 +107,8 @@ export function createOutbox({ Booking, outputs, logger, now = () => new Date(),
   /** The onConfirmed for a booking just claimed: every output enabled now (snapshotted as `wanted`). */
   const deliver = (booking) => {
     const id = String(booking?.id ?? booking?._id ?? '')
-    return exclusive(id, () => attempt(id, {}, (doc) => doc.wanted, booking, true))
+    // status in the filter: undone in the meantime = nothing is sent (a later confirm is picked up by run()).
+    return exclusive(id, () => attempt(id, { status: 'confirmed' }, (doc) => doc.wanted, booking, true))
   }
 
   /** Outputs still missing 7 days after the claim: given up, logged and counted, never silently dropped. */

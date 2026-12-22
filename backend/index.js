@@ -1,4 +1,6 @@
 import { configLoaded } from './config-guard.js' // first: a malformed .env value is one fatal line
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import mongoose from 'mongoose'
 import { config } from './config.js'
 import { logger, quietConsole, maskPhone } from './logger.js'
@@ -7,7 +9,7 @@ import { createApp } from './http/server.js'
 import { toBooking, releaseIngestKeys } from './http/routes.js'
 import { startWhatsApp, waState, flushCreds, getSock, closeWhatsApp } from './whatsapp/connection.js'
 import {
-  attachCapture, loadGroupNames, seedGroupNames, groupNames, lastMessageAt, replaySpool, setPipeline, feedUnprocessed,
+  attachCapture, loadGroupNames, seedGroupNames, groupNames, lastMessageAt, replaySpool, setPipeline, feedUnprocessed, stopCapture,
 } from './whatsapp/capture.js'
 import { createSender } from './whatsapp/send.js'
 import { createLlm } from './pipeline/llm.js'
@@ -56,19 +58,37 @@ const heartbeat = createHeartbeat({
   getLastMessageAt: async () =>
     (await RawMessage.findOne({ groupId: { $in: config.targetGroupIds } }, { timestamp: 1 }).sort({ timestamp: -1 }).lean())?.timestamp ?? null,
   getWaStatus: () => waState,
+  isDbUp: () => mongoose.connection.readyState === 1,
   alert: telegram.enabled ? telegram.send : null, // Telegram off: alerts are logged once, not retried
   logger,
 })
 const retention = createRetention({ RawMessage, config, logger })
+
+// MongoDB down at start: pm2 restarts the service in a loop, so the time of the last alert is kept in a
+// file and the alert is sent at most once an hour. (While running, the heartbeat job watches MongoDB.)
+const mongoAlertFile = path.join(path.dirname(config.spoolFile), 'mongo-alert')
+async function alertMongoDown() {
+  try {
+    const last = await fs.stat(mongoAlertFile).catch(() => null)
+    if (!telegram.enabled || (last && Date.now() - last.mtimeMs < 3600_000)) return
+    if ((await telegram.send('The booking collector cannot start: MongoDB is unreachable. Messages are not being captured.')) !== true) return
+    await fs.mkdir(path.dirname(mongoAlertFile), { recursive: true, mode: 0o700 })
+    await fs.writeFile(mongoAlertFile, '')
+  } catch (err) {
+    logger.error({ err }, 'could not send the MongoDB alert')
+  }
+}
 
 try {
   await mongoose.connect(config.mongoUri)
 } catch (err) {
   // Never log MONGODB_URI (it can hold a password); strip credentials from any URL in the reason too.
   logger.fatal(`MongoDB is unreachable (${err.name}: ${String(err.message).replace(/\/\/[^/@\s]*@/g, '//***@')}). Check MONGODB_URI and that MongoDB is running.`)
+  await alertMongoDown()
   process.exit(1)
 }
 logger.info('mongodb connected')
+await fs.rm(mongoAlertFile, { force: true }).catch(() => {}) // the next outage alerts again
 // Now and after every reconnect: store messages spooled during a MongoDB outage, then re-feed
 // stored messages that never finished the booking pipeline (restart, MongoDB error mid-pipeline).
 const recover = () => replaySpool().then(() => feedUnprocessed())
@@ -108,6 +128,7 @@ server.on('error', (err) => {
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, async () => {
     closeWhatsApp() // first, so no message arrives after MongoDB is gone; a plain close, not a logout
+    await stopCapture() // WhatsApp will not resend what it already handed over
     heartbeat.stop()
     retention.stop()
     outbox.stop()

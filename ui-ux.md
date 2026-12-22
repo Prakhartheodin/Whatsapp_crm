@@ -31,8 +31,9 @@ Single page after login; tabs switch by URL hash so back/refresh/bookmark work.
 - **Connection pill** (always visible, tap goes to Status). Colour plus text,
   never colour alone:
   - `● Connected` green
-  - `● Reconnecting` amber
-  - `● Logged out` red
+  - `● Connecting` / `● Reconnecting` amber
+  - `● Logged out`, `● Not linked`, `● Session taken over`, `● Account restricted` red
+    (the stop states: capture will not resume by itself)
   - `● Quiet 2h+` amber (heartbeat tripped)
 
 ## Screens
@@ -114,12 +115,15 @@ Empty state when filtered: "No messages match." Empty with no data at all:
 One glance: is capture working?
 - Big line: connection state + since when ("Connected since 08:12").
 - Table, one row per target group: name · last message time · messages today.
-  A group silent for longer than the heartbeat window is marked amber.
+  A group silent for the heartbeat threshold is marked amber (between 08:00 and 23:00
+  IST; the night does not count, so nothing is quiet right at 08:00).
 - Counts today: raw messages · bookings · pending review · duplicates folded.
 - Heartbeat: window (08:00-23:00 IST), threshold minutes, last alert time.
-- Outputs: Sheets / Telegram / WhatsApp send, each shown On or Off (read-only).
+- Outputs: Sheets / Telegram / WhatsApp send, each shown On or Off (read-only), plus
+  "N alerts waiting to send" / "N alerts failed" when there are any.
 - When logged out: red panel "WhatsApp session logged out. Capture is stopped.
-  Re-link from the server (see README: Re-linking)."
+  Re-link from the server (see README: Re-link after a logout)." The other three stop
+  states have their own red panel, saying what to do.
 
 ### Export
 Form: From date, To date (default: last 7 days), Source (All or one), and a

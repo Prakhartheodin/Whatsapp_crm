@@ -53,12 +53,10 @@ export function createPipeline({ Booking, llm, onConfirmed, logger }) {
     return { fields: r.fields, confidence: r.confidence, decidedBy: 'llm', status: r.confidence >= config.llmConfirmThreshold ? 'confirmed' : 'review' }
   }
 
-  // Claimed atomically (as in routes.js confirm), so outputs fire once per booking.
-  async function sendOutputs(_id) {
-    const doc = await Booking.findOneAndUpdate(
-      { _id, status: 'confirmed', outputsSentAt: null }, { $set: { outputsSentAt: new Date() } }, { returnDocument: 'after' },
-    )
-    if (doc) Promise.resolve().then(() => onConfirmed(doc)).catch((err) => logger.error({ err, bookingId: String(_id) }, 'outputs failed'))
+  // outputsSentAt is always set in the same write as `confirmed`: if the process or MongoDB dies right
+  // after it, jobs/outbox.js still finds the booking and sends its outputs.
+  function sendOutputs(doc) {
+    Promise.resolve().then(() => onConfirmed(doc)).catch((err) => logger.error({ err, bookingId: String(doc._id) }, 'outputs failed'))
   }
 
   // A confirmed copy of a Review booking confirms it (unless the admin put it there) and fills its empty fields.
@@ -66,13 +64,15 @@ export function createPipeline({ Booking, llm, onConfirmed, logger }) {
     const fill = Object.fromEntries(FIELDS.filter((k) => dup[k] == null && d.fields[k] != null).map((k) => [k, d.fields[k]]))
     if (fill.pickup) fill.pickupNorm = normalisePlace(fill.pickup)
     if (fill.drop) fill.dropNorm = normalisePlace(fill.drop)
-    const { modifiedCount } = await Booking.updateOne(
+    const at = new Date()
+    const doc = await Booking.findOneAndUpdate(
       { _id: dup._id, status: 'review', decidedBy: { $ne: 'admin' } },
-      { $set: { ...fill, status: 'confirmed', decidedBy: d.decidedBy, confidence: d.confidence, decidedAt: new Date() } },
+      { $set: { ...fill, status: 'confirmed', decidedBy: d.decidedBy, confidence: d.confidence, decidedAt: at, outputsSentAt: at } },
+      { returnDocument: 'after' },
     )
-    if (modifiedCount === 1) {
+    if (doc) {
       logger.info({ bookingId: String(dup._id), decidedBy: d.decidedBy }, 'pipeline: review booking confirmed by a copy')
-      await sendOutputs(dup._id)
+      sendOutputs(doc)
     }
   }
 
@@ -96,13 +96,15 @@ export function createPipeline({ Booking, llm, onConfirmed, logger }) {
       }
     }
 
+    const at = new Date()
     const doc = await Booking.create({
       source, rawText, ...fields, pickupNorm: normalisePlace(fields.pickup), dropNorm: normalisePlace(fields.drop),
-      receivedAt, confidence: d.confidence, rawMessageId, status, decidedBy, decidedAt: new Date(),
+      receivedAt, confidence: d.confidence, rawMessageId, status, decidedBy, decidedAt: at,
+      outputsSentAt: status === 'confirmed' ? at : null,
     })
     const bookingId = String(doc._id)
     logger.info({ bookingId, status, decidedBy, source }, 'pipeline: booking stored')
-    if (status === 'confirmed') await sendOutputs(doc._id)
+    if (status === 'confirmed') sendOutputs(doc)
     return { status, bookingId }
   }
 

@@ -151,17 +151,46 @@ export async function loadGroupNames(sock) {
   }
 }
 
+const batches = new Set() // messages.upsert handlers still working
+const stopWaiters = new Set() // reject functions of the MongoDB writes under way
+let stopping = false
+
+/**
+ * Shutdown: every message already received is on disk or in MongoDB when this resolves. Writes under way
+ * are not waited for (MongoDB may be the reason we stop): their messages go to the spool, as do the rest of
+ * the batch. The replay at the next start is the same upsert, so one stored twice is harmless.
+ */
+export async function stopCapture() {
+  stopping = true
+  for (const reject of stopWaiters) reject(new Error('the service is stopping'))
+  await Promise.all(batches)
+}
+
+function storeUnlessStopping(doc) {
+  if (stopping) return Promise.reject(new Error('the service is stopping'))
+  return new Promise((resolve, reject) => {
+    stopWaiters.add(reject)
+    storeRaw(doc).then(resolve, reject).finally(() => stopWaiters.delete(reject))
+  })
+}
+
 export function attachCapture(sock) {
   // 'notify' = live, 'append' = arrived while offline. Both are kept; the unique index drops repeats.
-  sock.ev.on('messages.upsert', async ({ messages }) => {
-    for (const m of messages) {
-      try {
-        await capture(m)
-      } catch (err) {
-        logger.error({ err, groupId: m.key?.remoteJid, messageId: m.key?.id }, 'failed to capture message')
-      }
-    }
+  sock.ev.on('messages.upsert', ({ messages }) => {
+    const batch = captureAll(messages).finally(() => batches.delete(batch))
+    batches.add(batch)
+    return batch
   })
+}
+
+async function captureAll(messages) {
+  for (const m of messages) {
+    try {
+      await capture(m)
+    } catch (err) {
+      logger.error({ err, groupId: m.key?.remoteJid, messageId: m.key?.id }, 'failed to capture message')
+    }
+  }
 }
 
 /** Idempotent insert. Returns the new row's _id, or null when it already existed. */
@@ -197,12 +226,12 @@ async function capture(m) {
   }
   let rawId
   try {
-    rawId = await storeRaw(doc)
+    rawId = await storeUnlessStopping(doc)
   } catch (err) {
     if (err.code === 11000) return // two upserts of the same message raced; the row exists
     // WhatsApp has already been acked and will not resend: keep it on disk until MongoDB is back.
     await spool(doc)
-    logger.error({ err, groupId, messageId: doc.messageId }, 'mongodb write failed; message saved to spool')
+    logger.error({ err, groupId, messageId: doc.messageId }, 'message not stored in mongodb; saved to spool')
     return
   }
   if (rawId) {
@@ -233,9 +262,11 @@ export function replaySpool(file = config.spoolFile, store = storeRaw) {
 async function replay(file, store) {
   // Work on a renamed copy so messages spooled meanwhile are not lost; a leftover copy from a crash is replayed first.
   const work = file + '.replaying'
+  let leftover = true
   try {
     await fs.access(work)
   } catch {
+    leftover = false
     try {
       await fs.rename(file, work)
     } catch (err) {
@@ -267,4 +298,5 @@ async function replay(file, store) {
   const counts = { stored: lines.length - failed.length - rejected.length, failed: failed.length, rejected: rejected.length }
   if (failed.length || rejected.length) logger.warn(counts, 'spool replayed with leftovers (failed stay in the spool)')
   else logger.info(counts, 'spool replayed')
+  if (leftover) await replay(file, store) // the messages spooled since that crash
 }

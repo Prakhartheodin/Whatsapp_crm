@@ -8,7 +8,8 @@ const GROUP = '120363000000000009@g.us'
 process.env.TARGET_GROUP_IDS = GROUP
 process.env.LOG_LEVEL = 'silent'
 const { extractText, pickSender, toDate, replaySpool, attachCapture, setPipeline, lastMessageAt, feedUnprocessed,
-  seedGroupNames, loadGroupNames, groupNames } = await import('../backend/whatsapp/capture.js')
+  seedGroupNames, loadGroupNames, groupNames, stopCapture } = await import('../backend/whatsapp/capture.js')
+const { config } = await import('../backend/config.js')
 const { RawMessage, Booking } = await import('../backend/models.js')
 const { maskPhone, maskObject, maskJids } = await import('../backend/logger.js')
 
@@ -79,6 +80,18 @@ test('replaySpool: stores every good line, keeps failures, sets aside unreadable
 
   await replaySpool(file, async (d) => stored.push(d.messageId)) // replay is the same upsert: safe to repeat
   await assert.rejects(fs.access(file)) // file removed once every line is stored
+  await fs.rm(dir, { recursive: true })
+})
+
+test('replaySpool: a copy left by a crash is replayed first, then the messages spooled since', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'spool-'))
+  const file = path.join(dir, 'raw.jsonl')
+  await fs.writeFile(file + '.replaying', JSON.stringify({ messageId: 'before' }) + '\n')
+  await fs.writeFile(file, JSON.stringify({ messageId: 'after' }) + '\n')
+  const stored = []
+  await replaySpool(file, async (d) => { stored.push(d.messageId) })
+  assert.deepEqual(stored, ['before', 'after'])
+  assert.deepEqual(await fs.readdir(dir), [])
   await fs.rm(dir, { recursive: true })
 })
 
@@ -265,4 +278,21 @@ test('group names: seeded from MongoDB before WhatsApp; the real name fixes ID-l
     [{ 'otherSources.source': `whatsapp:${GROUP}` }, { $set: { 'otherSources.$[s].source': 'whatsapp:Cabs' } }, { arrayFilters: [{ 's.source': `whatsapp:${GROUP}` }] }],
   ])
   await loadGroupNames({ groupMetadata: async () => { throw new Error('must not be called again') } })
+})
+
+// Last: stopping is for good in this process.
+test('stopCapture: messages still being stored, and the rest of their batch, are kept on disk', async (t) => {
+  fakeStore(t)
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'spool-'))
+  const { spoolFile } = config
+  config.spoolFile = path.join(dir, 'raw.jsonl')
+  t.after(async () => { config.spoolFile = spoolFile; await fs.rm(dir, { recursive: true }) })
+  RawMessage.updateOne = () => new Promise(() => {}) // MongoDB hangs
+  const upsert = socket()
+  upsert(msg('S1', 'being stored'), msg('S2', 'not started'))
+  await settle()
+  await stopCapture()
+  await upsert(msg('S3', 'after the stop'))
+  const ids = (await fs.readFile(config.spoolFile, 'utf8')).trim().split('\n').map((l) => JSON.parse(l).messageId)
+  assert.deepEqual(ids, ['S1', 'S2', 'S3'])
 })

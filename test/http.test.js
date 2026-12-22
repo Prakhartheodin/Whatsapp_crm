@@ -289,17 +289,18 @@ test('confirm / reject / undo state machine', async (t) => {
   assert.equal(confirmed.length, 1)
 })
 
-test('an undo landing between confirm and the outputs claim does not fire outputs', async (t) => {
-  const { call, confirmed, models } = await start(t)
+test('confirm claims the outputs in the same write as the status, so a crash after it cannot lose them', async (t) => {
+  const { call, models } = await start(t)
   const fau = models.Booking.findOneAndUpdate
+  let afterWrite
   models.Booking.findOneAndUpdate = (...args) => {
     const q = fau(...args)
-    models.Booking.docs[0].status = 'review' // concurrent undo after the confirm write
+    afterWrite = structuredClone(models.Booking.docs[0]) // what is stored if the process dies here
     return q
   }
   assert.equal((await call(`/api/bookings/${id(1)}/confirm`, { method: 'POST', body: {} })).status, 200)
-  assert.equal(confirmed.length, 0)
-  assert.equal(models.Booking.docs[0].outputsSentAt, null)
+  assert.equal(afterWrite.status, 'confirmed')
+  assert.ok(afterWrite.outputsSentAt instanceof Date)
 })
 
 test('/api/raw masks senders and reports booking status', async (t) => {

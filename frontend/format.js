@@ -62,8 +62,10 @@ export function isGroupQuiet(lastMessageAt, minutes, windowStart, windowEnd, now
   if (!(minutes > 0) || !/^\d{2}:\d{2}$/.test(windowStart || '') || !/^\d{2}:\d{2}$/.test(windowEnd || '')) return false
   const hhmm = new Date(now.getTime() + IST_MS).toISOString().slice(11, 16)
   if (hhmm < windowStart || hhmm >= windowEnd) return false
-  const last = lastMessageAt ? Date.parse(lastMessageAt) : NaN
-  return Number.isNaN(last) || now.getTime() - last > minutes * 60000
+  // As in jobs/heartbeat.js: the night does not count, so silence is measured from the window start at the earliest.
+  const start = Date.parse(`${istToday(now)}T${windowStart}:00+05:30`)
+  const last = (lastMessageAt && Date.parse(lastMessageAt)) || 0
+  return now.getTime() - Math.max(last, start) >= minutes * 60000
 }
 
 // Status lines for the outputs queue; nothing for zero or missing counts.
