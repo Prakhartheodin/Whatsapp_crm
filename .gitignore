@@ -1,6 +1,8 @@
 node_modules/
 /auth/
+/auth.old-*/
 /auth-chat/
+/auth-chat.old-*/
 .env
 logs/
 *.log

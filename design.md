@@ -369,7 +369,8 @@ There is no user table and no registration route.
 - `/api/raw` masks `sender` with `maskPhone` (the dashboard does not need it in full).
 - LLM pass: message text is untrusted input. No tools, output validated against a
   fixed schema, anything else is treated as `null`.
-- Setup routes refuse the API token. Linking and changes to numbers, forwarding or the Excel file need the password in the
+- Setup routes refuse the API token. Linking, changes to numbers, forwarding or the Excel file, and adding a group while
+  every message is forwarded need the password in the
   request (`403 { reason: passwordNeeded | wrongPassword }`), checked after validation and before anything is stored,
   under the login's rate limit. The QR and pairing code are only in `/api/setup`, never in `/health` or logs.
 - `./auth` gives full access to the WhatsApp account: owner-only file permissions

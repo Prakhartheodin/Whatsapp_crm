@@ -573,7 +573,7 @@ At start the service reads the current WhatsApp Web version from Baileys' GitHub
 - **From the first save these settings replace the `.env` values** (`TARGET_GROUP_IDS`, `WHATSAPP_SEND_ENABLED`,
   `TARGET_NUMBER`, `FORWARD_ALL_MESSAGES`, `EXCEL_FILE`), also after a restart. They are stored in MongoDB.
 - Linking, and any change to numbers, forwarding or the Excel file, asks for the admin password again. Ticking groups does
-  not. Wrong passwords count towards the login limit (5 in 15 minutes).
+  not, unless every message is forwarded and a group is added. Wrong passwords count towards the login limit (5 in 15 minutes).
 - With Telegram on, each of those changes sends an alert, so you notice one you did not make.
 - Log out ends the session on every device; so does a new password.
 

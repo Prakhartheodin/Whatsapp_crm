@@ -56,6 +56,7 @@ const sensitive = (a, b) => [
   String(a.targetNumbers) !== String(b.targetNumbers) && 'WhatsApp numbers',
   a.forwardAll !== b.forwardAll && 'forwarding every message',
   a.excelFile !== b.excelFile && 'Excel file',
+  b.forwardAll && b.targetGroupIds.some((id) => !a.targetGroupIds.includes(id)) && 'groups to forward',
 ].filter(Boolean)
 
 /**

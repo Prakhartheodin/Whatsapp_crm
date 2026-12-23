@@ -135,7 +135,8 @@ WhatsApp, Groups to read, Send bookings to, Excel file: label left, controls rig
 - **First visit:** only the Connect step. The rest appears once connected, or when something is already set.
 - **Nothing is saved while editing.** A bar with Save and Discard sticks to the bottom as soon as something changed and
   names the number of changes. Leaving with unsaved changes asks first.
-- **Password box** (native `<dialog>`) lists every change in words. Only for linking, numbers, forwarding and Excel.
+- **Password box** (native `<dialog>`) lists every change in words. Only for linking, numbers, forwarding and Excel,
+  and for adding a group while every message is forwarded.
 - **Errors** sit under their field and get the focus. The server is the only judge of what is valid.
 - **Light:** the QR code is polled every 3 s only while linking; groups load when Setup opens or on Refresh.
 - The QR code is dark on white in both themes, with its quiet border, or phones cannot read it.

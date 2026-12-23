@@ -81,6 +81,18 @@ test('setup: the password is asked for numbers, forwarding and Excel, not for gr
   }
 })
 
+test('setup: while every message is forwarded, adding a group needs the password; removing one does not', async (t) => {
+  const s = await start(t)
+  const on = { ...EMPTY, targetGroupIds: [G], targetNumbers: ['919876543210'], forwardAll: true }
+  assert.equal((await s.call('/api/setup', { ...on, password: PW })).status, 200)
+  const more = { ...on, targetGroupIds: [G, '120363000000000002@g.us'] }
+  assert.equal((await s.call('/api/setup', more)).body.reason, 'passwordNeeded')
+  assert.deepEqual(s.stored.targetGroupIds, [G])
+  assert.equal((await s.call('/api/setup', { ...more, password: PW })).status, 200)
+  assert.equal(s.changed.at(-1), 'groups to forward')
+  assert.equal((await s.call('/api/setup', on)).status, 200)
+})
+
 test('setup: wrong passwords share the login limit', async (t) => {
   const s = await start(t)
   for (let i = 0; i < 5; i++) assert.equal((await s.call('/api/whatsapp/link', { password: 'nope' })).status, 403)
