@@ -13,7 +13,7 @@ New here? [docs/HANDOVER.md](docs/HANDOVER.md) says where the work stands and wh
 
 Listens to 4 WhatsApp groups as a linked device (read-only), stores every text message in
 MongoDB, picks out car/taxi bookings, removes duplicates and sends each confirmed booking to the
-outputs you turn on (Telegram, Google Sheets, WhatsApp to one number). Unclear messages go to a
+outputs you turn on (Telegram, Google Sheets, WhatsApp to up to 5 numbers, an Excel file). Unclear messages go to a
 Review queue. A dashboard shows bookings, the review queue, raw messages and the connection
 status, with Excel export. Other collectors can push messages in through `POST /ingest`.
 Telegram also gets an alert when the groups go quiet or the WhatsApp session drops.
@@ -25,8 +25,8 @@ Telegram also gets an alert when the groups go quiet or the WhatsApp session dro
   message, re-fed after a restart), detection, extraction and de-duplication against the sample
   file, the LLM wrapper, the Telegram/Sheets/WhatsApp-send outputs, heartbeat and retention, and
   the ban-risk rule that only `whatsapp/send.js` may send.
-- The start-up in `backend/index.js` is tested only up to its failure exits (a misconfigured output,
-  MongoDB unreachable): the full start has never run.
+- The collector was started for real against a local MongoDB: login, Setup, the Excel file, a restart, and a real QR
+  code from WhatsApp. No number was linked.
 - **Never run for real:** no real WhatsApp number, Telegram or Google Sheets yet, on either service, nor Meta's
   servers. The chat assistant has been run with real OpenAI and its storage with a real MongoDB; the collector's own
   OpenAI option has not. The dashboard was checked against the preview server only.
@@ -72,7 +72,7 @@ WhatsApp groups ──> backend (Baileys linked device, read-only)
                                                 │
                     Express HTTP API ─ POST /ingest   <── session cookie (admin) or API token
                         │
-                    frontend/  static dashboard: Bookings, Review, Raw, Status, Export
+                    frontend/  static dashboard: Bookings, Review, Raw, Status, Export, Setup
 
    jobs: heartbeat (quiet groups, session or MongoDB down -> Telegram), retention (purges old raw messages)
 ```
@@ -98,12 +98,13 @@ backend/            the service
     jobs.js         everything that goes out at a set time; tasks.js, notes.js: the lists
     when.js, language.js, secret.js   times in three languages, replies, passwords and PINs
   pipeline/         rules.js (placeholder keywords), scorer.js, extractor.js, llm.js, dedupe.js, index.js
-  outputs/          telegram.js, sheets.js, index.js (fan-out per confirmed booking)
-  jobs/             heartbeat.js, retention.js, outbox.js (output retries)
+  outputs/          telegram.js, sheets.js, excel.js (export and Excel file), index.js (fan-out per confirmed booking)
+  jobs/             heartbeat.js, retention.js, outbox.js (output retries), forward.js (every message), excel.js (EXCEL_FILE)
   auth/             password.js (scrypt), admin.js (single admin account)
-  http/             server.js, auth.js (session + token), routes.js
-frontend/           dashboard (login.html, index.html, app.js, api.js, format.js, app.css)
-scripts/            groups.js, create-admin.js, mock-api.js (dashboard preview, made-up data),
+  settings.js       what the Setup screen can change: checked, stored, applied without a restart
+  http/             server.js, auth.js (session + token), routes.js, setup.js (the Setup screen)
+frontend/           dashboard (login.html, index.html, app.js, setup.js, theme.js, api.js, format.js, app.css)
+scripts/            groups.js, create-admin.js, mock-api.js, dev-real-api.js (dashboard previews, made-up data),
                     chat-standalone.js (the assistant on sample data)
 test/               node:test suites (npm test)
 ecosystem.config.cjs  pm2 config
@@ -137,9 +138,9 @@ Copy `.env.example` to `.env`; its comments explain each value. Booleans are `tr
 | `MONGODB_URI` | yes | MongoDB connection string |
 | `API_TOKEN` | yes | 32+ characters; for scripts and monitoring (`x-api-token` header) |
 | `SESSION_SECRET` | yes | 32+ characters; signs the dashboard login cookie |
-| `TARGET_GROUP_IDS` | yes, to capture | The 4 group IDs, comma-separated (from `npm run groups`) |
+| `TARGET_GROUP_IDS` | no | Group IDs, comma-separated. Only until the first save on the [Setup screen](#the-setup-screen) |
 | `AUTH_DIR` | recommended on Windows | Where the WhatsApp session keys live. Keep it outside OneDrive/Dropbox |
-| `PAIRING_PHONE_NUMBER` | no | Set to link by pairing code instead of QR |
+| `PAIRING_PHONE_NUMBER` | no | Terminal linking only: a pairing code instead of a QR |
 | `NODE_ENV`, `PORT`, `HOST` | no | `HOST` defaults to 127.0.0.1, this machine only; `0.0.0.0` opens the dashboard to your network. `production` marks the cookie `Secure` |
 | `CHAT_*`, `ERP_*`, `WA_CLOUD_*` | for the chat assistant | See [Chat assistant](#chat-assistant) and `.env.example`; the collector ignores them |
 | `LOG_LEVEL` | no | Default `info`; phone numbers are masked at `info` and above |
@@ -151,8 +152,10 @@ Copy `.env.example` to `.env`; its comments explain each value. Booleans are `tr
 | `SHEETS_ENABLED` | no | Default `false`. One Google Sheets row per confirmed booking |
 | `GOOGLE_SHEET_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON` | when Sheets is on | The id from the sheet URL; path to the service-account key file |
 | `GOOGLE_SHEET_RANGE` | no | Default `Sheet1!A1`; the tab the rows are appended to. Must name the tab and start at column A |
-| `WHATSAPP_SEND_ENABLED` | no | Default `false`. Ban risk; see [Outputs](#outputs) |
-| `TARGET_NUMBER` | when WhatsApp send is on | The one number that receives the messages (digits with country code) |
+| `WHATSAPP_SEND_ENABLED` | no | Default `false`. Ban risk; see [Outputs](#outputs). This and the next three: only until the first save on the [Setup screen](#the-setup-screen) |
+| `TARGET_NUMBER` | when WhatsApp send is on | The number that receives the messages (digits with country code), or up to 5 separated by commas |
+| `FORWARD_ALL_MESSAGES` | no | Default `false`. Forwards every group text to those numbers; see [Outputs](#outputs) |
+| `EXCEL_FILE` | no | Default empty (off). Path of an `.xlsx` kept up to date with all confirmed bookings |
 | `LLM_ENABLED` | no | Default `false`. Ask OpenAI about messages the rules are unsure of |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | when the LLM is on; optional for the chat assistant | API key, and a model that supports JSON-schema output (the chat assistant has a default model) |
 | `LLM_CONFIRM_THRESHOLD` | no | Default 0.8. LLM confidence needed to confirm; lower goes to Review |
@@ -171,6 +174,9 @@ or the API token (`x-api-token` header, or `?token=`).
 | POST | `/login`, `/logout` | Admin session |
 | GET | `/api/me` | Who is logged in |
 | GET | `/health` | WhatsApp state, last message time per group, today's counts |
+| GET, POST | `/api/setup` | The Setup screen's settings and link state; admin login only, not the API token |
+| POST | `/api/whatsapp/link`, `/api/whatsapp/cancel` | Start (QR, or a code for `{ phone }`) or cancel linking; admin login only |
+| GET | `/api/whatsapp/groups` | Groups the linked number is in; admin login only |
 | GET | `/api/bookings` | Paged bookings; `status`, `from`, `to`, `source`, `q`, `page` |
 | POST | `/api/bookings/:id/confirm` \| `reject` \| `undo` | Review decisions |
 | GET | `/api/raw` | Paged raw messages; `group`, `q`, `from`, `to`, `page` |
@@ -276,13 +282,31 @@ column K.
 
 **WhatsApp send** (`WHATSAPP_SEND_ENABLED`, default `false`). Sending from the linked number is
 the main ban risk; leave it off unless you need it. When on, it sends the booking alert only to
-`TARGET_NUMBER` (the collector cannot send anywhere else), waits a random 3-8 s before each message,
+the numbers in `TARGET_NUMBER` (the collector cannot send anywhere else; delivery is recorded and retried per number), waits a random 3-8 s before each message,
 sends at most 10 per minute, queues up to 100 more (extras are dropped with a warning) and skips
 a message while the session is not connected. The queue is in memory: a restart drops it (the
 count is logged) and the retries above send those messages again. A message that was still waiting
 in the queue is sent without a label; only one that had already been handed to the socket comes
 labelled as a possible repeat. The target number is logged,
 masked, at start.
+
+**Forward every message** (`FORWARD_ALL_MESSAGES`, default `false`; needs WhatsApp send). Every new text or caption
+from the target groups goes, word for word, to each number in `TARGET_NUMBER`. This is the riskiest setting for the
+linked number, and it passes on group members' texts and phone numbers.
+
+- Text only: no photos or voice notes, no "Forwarded" tag, and not who wrote it or in which group.
+- The limit of 10 a minute covers everything sent: with 3 numbers that is about 3 group messages a minute. A
+  message that could not go out within 2 hours is dropped, logged and counted on the Status screen.
+- Waiting messages survive a restart. A booking alert waits behind at most one forward.
+- After an unknown outcome a number gets one more copy, labelled "Possible repeat", never more.
+
+**Excel file** (`EXCEL_FILE`). An `.xlsx` with all confirmed bookings, the same columns as Export, updated within a
+minute of a change. For OneDrive, put it in the synced OneDrive folder of the computer the collector runs on; a server
+without such a folder cannot reach OneDrive.
+
+- The whole file is written again each time: edits made in it are lost. Work in a copy.
+- While it is open in Excel it cannot be replaced; it is updated once you close it. The Status screen says so.
+- An existing workbook that this service did not write is never replaced.
 
 ## Chat assistant
 
@@ -523,23 +547,39 @@ Run every command from the project folder, in PowerShell or cmd (Git Bash may ec
 
 ## Link the WhatsApp number
 
-Linking needs a real terminal. The service under pm2 never shows a QR code.
+Start the service (see [Run](#run)), log in and open **Setup**. Use a spare number that is already in your groups.
 
-1. Make sure the service is not running (two connections on one session knock each other out).
-2. Run `npm run groups`.
-3. A QR code appears. On the phone: WhatsApp > Linked devices > Link a device, and scan it.
-   - Pairing code instead of a QR: set `PAIRING_PHONE_NUMBER=919876543210` (digits only,
-     with country code) in `.env`, run `npm run groups` again, and enter the printed code under
-     WhatsApp > Linked devices > Link a device > Link with phone number instead.
-4. After linking, the same command prints every group the number is in (next section) and exits.
+1. Press **Connect WhatsApp** and enter the admin password.
+2. On the phone: WhatsApp > Linked devices > Link a device, and scan the QR code. If the dashboard is open on that same
+   phone, use the 8-letter code instead (Link with phone number instead).
+3. When it says Connected, tick the groups to read and save.
+
+Anyone who sees the code can link the account, so it is only shown to the logged-in admin and never logged.
+At start the service reads the current WhatsApp Web version from Baileys' GitHub, because WhatsApp refuses old ones
+(error 405); without internet access to `raw.githubusercontent.com` linking can fail.
+
+`npm run groups` still links in a terminal (service stopped) and prints `name | id` for every group.
+
+## The Setup screen
+
+| What | Notes |
+|---|---|
+| WhatsApp | Link, reconnect, and what went wrong |
+| Groups to read | Tick and save; works from the next message |
+| Send bookings to | Up to 5 numbers; 10-digit Indian numbers get +91. Ban risk, see [Outputs](#outputs) |
+| Also forward every group message | The highest ban risk |
+| Excel file | A full path on the computer the service runs on |
+
+- **From the first save these settings replace the `.env` values** (`TARGET_GROUP_IDS`, `WHATSAPP_SEND_ENABLED`,
+  `TARGET_NUMBER`, `FORWARD_ALL_MESSAGES`, `EXCEL_FILE`), also after a restart. They are stored in MongoDB.
+- Linking, and any change to numbers, forwarding or the Excel file, asks for the admin password again. Ticking groups does
+  not. Wrong passwords count towards the login limit (5 in 15 minutes).
+- With Telegram on, each of those changes sends an alert, so you notice one you did not make.
+- Log out ends the session on every device; so does a new password.
 
 ## Find the group IDs
 
-`npm run groups` prints `name | id` for every group. Copy the 4 IDs you want into `.env`:
-
-```
-TARGET_GROUP_IDS=120363...@g.us,120363...@g.us,120363...@g.us,120363...@g.us
-```
+Only needed for `TARGET_GROUP_IDS` in `.env`: `npm run groups` prints `name | id`.
 
 ## Create the admin login
 
@@ -567,10 +607,12 @@ npm test
 ## Preview the dashboard without WhatsApp or MongoDB
 
 ```
-node scripts/mock-api.js
+node scripts/dev-real-api.js
 ```
 
-Opens on `http://localhost:4000` with made-up data. Login: `admin` / `admin-password-123`.
+Opens on `http://localhost:4020` with made-up data and a pretend WhatsApp that links by itself
+(`DEV_WA_STATUS=needs_link` starts with nothing set up). `node scripts/mock-api.js` (port 4000) is a lighter one
+without the Setup screen. Login: `admin` / `admin-password-123`.
 Nothing in it is real.
 
 ## Deploy to Ubuntu with pm2
@@ -580,9 +622,8 @@ Nothing in it is real.
    authentication (`security.authorization: enabled`) with a user for this app. Put that user
    in `MONGODB_URI`.
 3. Copy the project, run `npm install`, create `.env` with `NODE_ENV=production`.
-4. Link the number in a terminal on the server: `npm run groups` (see above). Or copy a backed-up
-   auth folder (see below) to `AUTH_DIR`.
-5. Create the admin: `npm run create-admin`.
+4. Create the admin: `npm run create-admin`.
+5. Link the number on the Setup screen once the service runs. Or copy a backed-up auth folder (see below) to `AUTH_DIR`.
 6. Start from the project folder: `pm2 start ecosystem.config.cjs`, then `pm2 save` and
    `pm2 startup` so it survives reboots. It runs exactly one instance in fork mode. Never scale
    it up: a second instance opens a second WhatsApp connection on the same session.
@@ -644,10 +685,8 @@ service was stopped. Lines that can't be read are moved to
 
 ## Re-link after a logout
 
-1. `pm2 stop booking-collector` (or stop `npm start`).
-2. Rename the auth folder, e.g. `wa-auth` to `wa-auth.old` (don't delete it until the new link works).
-3. `npm run groups` in a terminal and scan the QR.
-4. Start the service again.
+Open Setup and press **Connect again**. The old session folder is renamed to `<AUTH_DIR>.old-<time>`, not deleted; delete
+it once the new link works.
 
 ## What each stop status means
 
@@ -660,25 +699,23 @@ This section is about the collector. For the chat assistant see the end of [Chat
 ### logged_out
 
 WhatsApp unlinked this device (removed from Linked devices on the phone, or the session expired).
-Restarting does not help, the saved session is dead. Follow "Re-link after a logout".
+Restarting does not help, the saved session is dead. Press Connect again on the Setup screen.
 Also used when `creds.json` and `creds.backup.json` are both damaged: same fix.
 
 ### replaced
 
 Another process or device opened this same session: a second copy of the service, or
-`npm run groups` while the service was running. Stop the other one, then restart the service.
-No re-link needed.
+`npm run groups` while the service was running. Stop the other one, then press Connect here on the Setup screen.
+The link itself is kept.
 
 ### blocked
 
-WhatsApp refused the account (403). Do **not** re-link; the account is restricted. Open WhatsApp
-on the phone and check what it says. Restart the service only once the phone works normally.
+WhatsApp refused the account (403): it is restricted. Open WhatsApp on the phone and check what it says. Press Try again
+on the Setup screen only once the phone works normally; it reuses the link.
 
 ### needs_link
 
-There is no linked session, and the service runs without a terminal (pm2), so it cannot show a QR
-or pairing code. Stop pm2 (`pm2 stop booking-collector`), run `npm run groups` in a terminal to
-link, then start pm2 again.
+No number is linked yet, or linking was cancelled or ran out of time. Open Setup and press Connect WhatsApp.
 
 ## Known gaps
 

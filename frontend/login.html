@@ -8,20 +8,32 @@
   <meta name="color-scheme" content="light dark">
   <title>Log in to Booking Collector</title>
   <meta name="description" content="Sign in to the booking dashboard.">
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="app.css">
   <script type="module" src="login.js"></script>
 </head>
 <body class="login-page">
   <main class="login-card">
     <h1>Booking Collector</h1>
+    <p class="hint">Log in to see bookings and change the setup.</p>
+    <p id="login-note" class="notice" data-tone="danger" role="alert" hidden></p>
     <form id="login-form" novalidate>
-      <label for="username">Username</label>
-      <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-      <label for="password">Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="username-error" required>
+        <p id="username-error" class="field-error" role="alert"></p>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <div class="with-button">
+          <input id="password" name="password" type="password" autocomplete="current-password" aria-describedby="password-error" required>
+          <button id="show" type="button" aria-label="Show password">Show</button>
+        </div>
+        <p id="password-error" class="field-error" role="alert"></p>
+      </div>
       <button type="submit" class="primary">Log in</button>
-      <p id="login-error" class="form-error" role="alert"></p>
     </form>
+    <p class="hint login-foot">Forgot your password? On the office computer, run <strong class="cmd">npm run create-admin -- --reset</strong> in the program folder.</p>
   </main>
 </body>
 </html>

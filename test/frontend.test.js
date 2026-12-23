@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   fmtWhen, fmtFare, dash, sourceLabel, istToday, addDays, dayRange, presetRange, quietLabel, isDay, istDayChanged,
-  isGroupQuiet, outputsNote,
+  isGroupQuiet, outputsNote, excelNote, numberDigits, phoneLabel, setupChanges, qrPath, minutesLeft,
 } from '../frontend/format.js'
 
 // 24 Nov 2026, 00:01 IST
@@ -107,7 +107,38 @@ test('outputsNote', () => {
   assert.deepEqual(outputsNote({ outputsPending: '3', outputsFailed: -1 }), [])
 })
 
+test('outputsNote: forwards; excelNote', () => {
+  assert.deepEqual(outputsNote({ forwardsPending: 1, forwardsDropped: 3 }), ['1 group message waiting to forward', 'In the last 24 hours, 3 forwards failed'])
+  assert.equal(excelNote(null), null)
+  assert.equal(excelNote({ updatedAt: 'x', problem: null }, '10:42'), 'Excel file updated 10:42')
+  assert.match(excelNote({ updatedAt: 'x', problem: 'locked' }, '10:42'), /not updated/)
+})
+
 test('quietLabel', () => {
   assert.equal(quietLabel(120), 'Quiet 2h+')
   assert.equal(quietLabel(90), 'Quiet 90m+')
+})
+
+test('setup: numbers are shown and compared as the server stores them', () => {
+  for (const v of ['9876543210', '09876543210', '+91 98765 43210', '919876543210']) {
+    assert.equal(numberDigits(v), '919876543210', v)
+    assert.equal(phoneLabel(v), '+91 98765 43210', v)
+  }
+  assert.equal(phoneLabel('447700900123'), '+447700900123')
+  assert.equal(phoneLabel('+91 98111 222'), '+91 98111 222')
+})
+
+test('setup: the changes named before saving', () => {
+  const saved = { targetGroupIds: ['a', 'b'], targetNumbers: ['919876543210'], forwardAll: false, excelFile: '' }
+  const draft = (x) => ({ ...saved, targetNumbers: ['+91 98765 43210', ''], ...x })
+  assert.deepEqual(setupChanges(saved, draft({ targetGroupIds: ['b', 'a'] })), [], 'order, spacing and empty boxes are no change')
+  const texts = (x) => setupChanges(saved, draft(x)).map((c) => [c.text, c.value].filter(Boolean).join(' '))
+  assert.deepEqual(texts({ targetGroupIds: ['a'], targetNumbers: ['9811122233'], excelFile: 'C:/b.xlsx' }),
+    ['Read 1 group', 'Send bookings also to +91 98111 22233', 'Stop sending to +91 98765 43210', 'Save the Excel file to C:/b.xlsx'])
+  assert.match(texts({ forwardAll: true })[0], /every group message.*High risk/)
+})
+
+test('setup: QR path and minutes', () => {
+  assert.equal(qrPath(['110', '001']), 'M0 0h2v1h-2zM2 1h1v1h-1z')
+  assert.deepEqual([minutesLeft(840), minutesLeft(5), minutesLeft()], ['14 minutes', '1 minute', '1 minute'])
 })

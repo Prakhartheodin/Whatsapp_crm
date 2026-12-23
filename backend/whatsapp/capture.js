@@ -6,6 +6,12 @@ import { logger } from '../logger.js'
 import { RawMessage, Booking } from '../models.js'
 
 const targets = new Set(config.targetGroupIds)
+/** The groups to read, when they are chosen on the dashboard. Takes effect with the next message. */
+export function setTargetGroups(ids) {
+  config.targetGroupIds = ids // also read by /health and the heartbeat
+  targets.clear()
+  for (const id of ids) targets.add(id)
+}
 
 export const groupNames = new Map() // groupId -> subject, for /health
 export const lastMessageAt = new Map() // groupId -> Date, for /health
@@ -14,6 +20,12 @@ let pipelineHook = null
 /** fn({ source, rawText, receivedAt, rawMessageId }) runs once for every newly stored message. */
 export function setPipeline(fn) {
   pipelineHook = fn
+}
+
+let forwardTo = null
+/** Output names every newly stored message is forwarded to (jobs/forward.js); null = forwarding is off. */
+export function setForwardTo(names) {
+  forwardTo = names
 }
 
 // Cut to the pipeline's 100-char source limit (group names go up to 100 chars).
@@ -131,7 +143,7 @@ const namesLoaded = new Set()
 /** 4 metadata calls, once per process (not per reconnect). */
 export async function loadGroupNames(sock) {
   if (!targets.size) {
-    logger.warn('TARGET_GROUP_IDS is empty: nothing will be captured. Run `npm run groups`.')
+    logger.warn('no groups chosen: nothing will be captured. Choose them on the dashboard (Setup)')
   }
   for (const id of targets) {
     if (namesLoaded.has(id)) continue
@@ -223,6 +235,7 @@ async function capture(m) {
     sender: pickSender(m.key),
     text,
     timestamp: toDate(m.messageTimestamp),
+    ...(forwardTo && { forwardTo }), // in the same write as the message, so a crash cannot lose it
   }
   let rawId
   try {

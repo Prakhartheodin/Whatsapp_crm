@@ -51,7 +51,11 @@ export const config = {
   telegramBotToken: env.TELEGRAM_BOT_TOKEN || '',
   telegramChatId: env.TELEGRAM_CHAT_ID || '',
   whatsappSendEnabled: bool('WHATSAPP_SEND_ENABLED'),
+  // one number, or several separated by commas
   targetNumber: (env.TARGET_NUMBER || '').replace(/[\s+-]/g, ''), // anything else left in fails the sender's check
+  forwardAllMessages: bool('FORWARD_ALL_MESSAGES'),
+  // Kept up to date with all confirmed bookings (jobs/excel.js). Empty = off.
+  excelFile: env.EXCEL_FILE ? path.resolve(root, env.EXCEL_FILE) : '',
   sessionDownAlertMinutes: int('SESSION_DOWN_ALERT_MINUTES', 10),
   retentionDays: int('RETENTION_DAYS', 30, 0, 3650),
   // LLM for unclear messages (key and model are checked by createLlm when enabled)
@@ -70,6 +74,11 @@ export const config = {
 
 if (!(config.llmConfirmThreshold > 0 && config.llmConfirmThreshold <= 1)) {
   throw invalid('LLM_CONFIRM_THRESHOLD: must be a number above 0 and at most 1')
+}
+
+if (config.excelFile && !/\.xlsx$/i.test(config.excelFile)) throw invalid('EXCEL_FILE: must end with .xlsx')
+if (config.forwardAllMessages && !config.whatsappSendEnabled) {
+  throw invalid('FORWARD_ALL_MESSAGES: needs WHATSAPP_SEND_ENABLED=true and TARGET_NUMBER')
 }
 
 const bad = config.targetGroupIds.filter((id) => !id.endsWith('@g.us'))

@@ -53,6 +53,8 @@ function query(rows, single = false) {
 function apply(d, u) {
   for (const [k, v] of Object.entries(u.$set ?? {})) set(d, k, v)
   for (const [k, v] of Object.entries(u.$inc ?? {})) set(d, k, (get(d, k) ?? 0) + v)
+  for (const [k, v] of Object.entries(u.$addToSet ?? {})) set(d, k, [...new Set([...(get(d, k) ?? []), v])])
+  for (const [k, v] of Object.entries(u.$pull ?? {})) if (get(d, k)) set(d, k, get(d, k).filter((x) => x !== v))
 }
 
 /** unique: field names forming a unique index (create throws code 11000 on a repeat). */

@@ -8,8 +8,8 @@ a showcase. Built with plain HTML/CSS/JS (`frontend/`), no framework, no build.
 2. **Is it working?** Connection state is visible on every screen.
 3. **Dense, readable.** Many bookings per screen; original message always reachable.
 4. **Phone and laptop equal.** Same features on both; layout changes, content doesn't.
-5. **Read first.** Only two actions exist in the whole app: confirm/reject in
-   Review, and Download in Export.
+5. **Read first.** Actions exist in three places only: confirm/reject in Review, Download in
+   Export, and Setup.
 
 ## Structure
 ```
@@ -19,29 +19,30 @@ a showcase. Built with plain HTML/CSS/JS (`frontend/`), no framework, no build.
 /#raw
 /#status
 /#export
+/#setup
 ```
 Single page after login; tabs switch by URL hash so back/refresh/bookmark work.
 
 ### Navigation
 - **Laptop (>= 768px):** top bar. Left: app name + connection pill. Middle: tabs
-  `Bookings · Review (n) · Raw · Status · Export`. Right: Log out.
-- **Phone (< 768px):** top bar holds app name + connection pill + Log out.
-  Tabs move to a fixed bottom bar with 5 items (icon + label), 48px min height.
+  `Bookings · Review (n) · Raw · Status · Export · Setup`. Right: light/dark button, Log out.
+- **Phone (< 768px):** top bar holds app name + connection pill + light/dark button + Log out.
+  Tabs move to a fixed bottom bar with 6 items (icon + label), 48px min height.
 - **Review badge:** count of pending items; hidden when 0.
 - **Connection pill** (always visible, tap goes to Status). Colour plus text,
   never colour alone:
   - `● Connected` green
   - `● Connecting` / `● Reconnecting` amber
-  - `● Logged out`, `● Not linked`, `● Session taken over`, `● Account restricted` red
+  - `● Unlinked`, `● Not connected`, `● Taken over`, `● Restricted` red
     (the stop states: capture will not resume by itself)
   - `● Quiet 2h+` amber (heartbeat tripped)
 
 ## Screens
 
 ### Login
-Centered card: username, password, Log in button. Errors inline under the form:
-"Wrong username or password" / "Too many attempts, try again in N minutes".
-No register, no forgot-password link.
+Centered card: username, password with a Show button, Log in. Errors next to the field ("Wrong username or
+password.") or above the form ("Too many wrong passwords. Try again in N minutes.").
+No register; a line says how to reset the password on the office computer.
 
 ### Bookings (default)
 Confirmed bookings, newest received first.
@@ -121,15 +122,23 @@ One glance: is capture working?
 - Heartbeat: window (08:00-23:00 IST), threshold minutes, last alert time.
 - Outputs: Sheets / Telegram / WhatsApp send, each shown On or Off (read-only), plus
   "N alerts waiting to send" / "N alerts failed" when there are any.
-- When logged out: red panel "WhatsApp session logged out. Capture is stopped.
-  Re-link from the server (see README: Re-link after a logout)." The other three stop
-  states have their own red panel, saying what to do.
+- In a stop state: red panel saying what happened, with an "Open Setup" button.
 
 ### Export
 Form: From date, To date (default: last 7 days), Source (All or one), and a
 "Download Excel" button. Below the button: "N bookings match" (live count as the
 form changes). Zero matches disables the button. Download uses a normal link to
 `/export` so the browser streams the file. Only confirmed bookings are exported.
+
+### Setup
+WhatsApp, Groups to read, Send bookings to, Excel file: label left, controls right (stacked on phone).
+- **First visit:** only the Connect step. The rest appears once connected, or when something is already set.
+- **Nothing is saved while editing.** A bar with Save and Discard sticks to the bottom as soon as something changed and
+  names the number of changes. Leaving with unsaved changes asks first.
+- **Password box** (native `<dialog>`) lists every change in words. Only for linking, numbers, forwarding and Excel.
+- **Errors** sit under their field and get the focus. The server is the only judge of what is valid.
+- **Light:** the QR code is polled every 3 s only while linking; groups load when Setup opens or on Refresh.
+- The QR code is dark on white in both themes, with its quiet border, or phones cannot read it.
 
 ## States (every list screen)
 | State | Behaviour |
@@ -141,7 +150,8 @@ form changes). Zero matches disables the button. Download uses a normal link to
 | Session expired (401) | Redirect to `/login`, return to the same tab after login |
 
 ## Visual system
-- **Theme:** follows `prefers-color-scheme`; no manual toggle.
+- **Theme:** follows the device until the sun/moon button is pressed, then remembers that choice. `theme.js` runs before
+  the first paint, so no page flashes. The switch is one 200 ms cross-fade of the page (instant with reduced motion).
 - **Type:** system font stack; monospace stack for raw message text.
   Base 15px on laptop, 16px on phone (prevents iOS input zoom). Tabular numerals
   for times, fares, phone numbers.
@@ -151,6 +161,7 @@ form changes). Zero matches disables the button. Download uses a normal link to
 | Token | Use |
 |---|---|
 | `--bg`, `--surface`, `--border` | page, cards/table, dividers |
+| `--border-input` | outline of fields, 3:1 or more |
 | `--text`, `--text-muted` | primary, secondary text |
 | `--accent` | active tab, primary button, links |
 | `--ok`, `--warn`, `--danger` | connection pill, status marks |
@@ -180,4 +191,4 @@ Plain words, sentence case. Buttons say what happens: "It's a booking",
 
 ## Out of scope for the dashboard
 Editing fields, calling/messaging contacts, assigning or status-tracking
-bookings, settings screens, user management, charts.
+bookings, user management, charts.

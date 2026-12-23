@@ -1,12 +1,13 @@
 import { api, qs } from './api.js'
+import { createSetup } from './setup.js'
 import {
   DASH, dash, fmtWhen, fmtFare, sourceLabel, istToday, addDays, dayRange, presetRange, quietLabel, isDay, PRESETS, istDayChanged,
-  isGroupQuiet, outputsNote,
+  isGroupQuiet, outputsNote, excelNote,
 } from './format.js'
 
 const POLL_MS = 15000
 const FRESH_MS = 4000
-const SCREENS = { bookings: 'Bookings', review: 'Review', raw: 'Raw messages', status: 'Status', export: 'Export' }
+const SCREENS = { bookings: 'Bookings', review: 'Review', raw: 'Raw messages', status: 'Status', export: 'Export', setup: 'Setup' }
 const DECIDED = { rules: 'Rules', llm: 'LLM', admin: 'Admin' }
 const TAG = { confirmed: 'booking', review: 'review', rejected: 'rejected' }
 const $ = (sel, root = document) => root.querySelector(sel)
@@ -52,10 +53,10 @@ const WA_STATES = {
   connecting: { tone: 'warn', text: 'Connecting' },
   open: { tone: 'ok', text: 'Connected' },
   reconnecting: { tone: 'warn', text: 'Reconnecting' },
-  logged_out: { tone: 'danger', text: 'Logged out', panel: 'WhatsApp session logged out. Capture is stopped. Re-link from the server (see README: Re-link after a logout).' },
-  needs_link: { tone: 'danger', text: 'Not linked', panel: 'No WhatsApp session on the server. Capture is stopped. Link the number from a terminal (see README: Link the WhatsApp number).' },
-  replaced: { tone: 'danger', text: 'Session taken over', panel: 'Another process or device took over this WhatsApp session. Capture is stopped. Stop the other one and restart the service; no re-link needed (see README: What each stop status means).' },
-  blocked: { tone: 'danger', text: 'Account restricted', panel: 'WhatsApp restricted this account. Capture is stopped. Do not re-link; check WhatsApp on the phone (see README: What each stop status means).' },
+  logged_out: { tone: 'danger', text: 'Unlinked', panel: 'WhatsApp was unlinked on the phone. No new messages are read.' },
+  needs_link: { tone: 'danger', text: 'Not connected', panel: 'WhatsApp is not connected. No new messages are read.' },
+  replaced: { tone: 'danger', text: 'Taken over', panel: 'Another copy of this program is using this WhatsApp link. No new messages are read here.' },
+  blocked: { tone: 'danger', text: 'Restricted', panel: 'WhatsApp restricted this number. No new messages are read. Open WhatsApp on that phone and follow what it says.' },
 }
 // Unknown values show the raw status in warn, never a guessed label.
 const waState = (h) => (Object.hasOwn(WA_STATES, h.whatsapp?.status) ? WA_STATES[h.whatsapp.status] : { tone: 'warn', text: dash(h.whatsapp?.status) })
@@ -134,7 +135,7 @@ function renderStatus() {
   const o = h.outputs || {}
   body.replaceChildren(...[
     el('p', { class: 'status-line', 'data-tone': state.tone, text: `${state.text} since ${fmtWhen(h.whatsapp?.since)}` }),
-    state.panel ? el('p', { class: 'panel-danger', text: state.panel }) : null,
+    state.panel ? el('div', { class: 'panel-danger' }, el('p', { text: state.panel }), el('a', { class: 'button primary', href: '#setup', text: 'Open Setup' })) : null,
     el('div', {}, el('h2', { text: 'Groups' }),
       el('table', { class: 'data' },
         el('thead', {}, el('tr', {},
@@ -152,8 +153,10 @@ function renderStatus() {
         hb.quiet ? quietLabel(hb.minutes) : 'Messages arriving',
       ])),
     el('div', {}, el('h2', { text: 'Outputs' }),
-      el('dl', { class: 'counts' }, out('Sheets', o.sheets), out('Telegram', o.telegram), out('WhatsApp send', o.whatsappSend)),
-      ...outputsNote(c).map((line) => el('p', { class: line.endsWith('failed') ? 'out-note out-failed' : 'out-note', text: line }))),
+      el('dl', { class: 'counts' }, out('Sheets', o.sheets), out('Telegram', o.telegram), out('WhatsApp send', o.whatsappSend),
+        out('Forward all messages', h.forwardAll), out('Excel file', h.excel)),
+      ...outputsNote(c).map((line) => el('p', { class: line.endsWith('failed') ? 'out-note out-failed' : 'out-note', text: line })),
+      h.excel ? el('p', { class: h.excel.problem ? 'out-note out-failed' : 'out-note', text: excelNote(h.excel, fmtWhen(h.excel.updatedAt)) }) : null),
     el('p', { class: 'updated', text: `Updated ${fmtWhen(healthOk)}` }),
   ].filter(Boolean))
 }
@@ -714,6 +717,7 @@ exportLink.addEventListener('click', async (e) => {
 exportLink.addEventListener('keydown', (e) => { if (e.key === ' ' && exportLink.href) { e.preventDefault(); exportLink.click() } })
 
 // ---------- Routing and polling ----------
+const setup = createSetup({ $, el, showToast, onLinkChange: loadHealth })
 const screens = {
   bookings: { show: bookings.show, refresh: bookings.refresh },
   review: { show: loadReview, refresh: loadReview },
@@ -721,6 +725,7 @@ const screens = {
   // Show what is cached at once, then fetch fresh (a stop status must not wait for the next poll).
   status: { show: () => { renderStatus(); return loadHealth() } },
   export: { show: countExport },
+  setup,
 }
 let current = null
 
@@ -731,6 +736,11 @@ function updateTitle() {
 function route(moveFocus) {
   const hash = location.hash.slice(1)
   const name = Object.hasOwn(SCREENS, hash) ? hash : 'bookings'
+  if (current === 'setup' && name !== 'setup') {
+    // Unsaved changes: stay here until the person has decided.
+    if (setup.confirmLeave(() => { location.hash = hash })) return history.replaceState(null, '', '#setup')
+    setup.hide()
+  }
   current = name
   for (const id of Object.keys(SCREENS)) $(`#screen-${id}`).hidden = id !== name
   for (const a of document.querySelectorAll('[data-tab]')) {

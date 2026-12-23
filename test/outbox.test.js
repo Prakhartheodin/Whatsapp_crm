@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createOutbox } from '../backend/jobs/outbox.js'
 import { fakeModel } from './fake-model.js'
+import { createOutputs } from '../backend/outputs/index.js'
 
 const T0 = new Date('2026-11-23T06:00:00Z')
 const min = (m) => new Date(T0.getTime() + m * 60_000)
@@ -30,6 +31,7 @@ function rig(docs, { enabled = { telegram: true, sheets: true, whatsappSend: fal
   const n = {}
   s.outputs = {
     status: () => ({ ...enabled }),
+    names: () => Object.keys(enabled).filter((k) => enabled[k]),
     async onConfirmed(b, { only, repeat, check, onStart } = {}) {
       const names = Object.keys(enabled).filter((k) => enabled[k] && (!only || only.includes(k)))
       const out = none()
@@ -301,4 +303,31 @@ test('outbox: a booking undone before its first delivery sends nothing; confirme
   s.doc(1).status = 'confirmed'
   await s.box.run()
   assert.deepEqual(s.calls.sort(), ['1:sheets+c', '1:telegram'])
+})
+
+test('outbox + outputs: several numbers; only the number that failed is retried', async () => {
+  const sent = []
+  let down = true
+  const number = (name) => ({ name, send: async (text, { onStart }) => {
+    if (name === 'whatsappSend_b' && down) return false
+    await onStart()
+    sent.push(name)
+    return true
+  } })
+  const numbers = [number('whatsappSend'), number('whatsappSend_b')]
+  const off = { enabled: false }
+  const log = { info() {}, warn() {}, error() {} }
+  const outputs = createOutputs({ telegram: off, sheets: off, sender: { enabled: true, numbers, send: numbers[0].send }, logger: log })
+  const Booking = fakeModel([booking(1, { wanted: undefined })])
+  let t = min(3)
+  const box = createOutbox({ Booking, outputs, logger: log, now: () => t, sleep: async () => {} })
+  await box.deliver({ id: id(1) })
+  assert.deepEqual(Booking.docs[0].wanted, ['whatsappSend', 'whatsappSend_b'])
+  assert.deepEqual(sent, ['whatsappSend'])
+  assert.deepEqual(await box.counts(), { outputsPending: 1, outputsFailed: 0 })
+  down = false
+  t = min(6)
+  await box.run()
+  assert.deepEqual(sent, ['whatsappSend', 'whatsappSend_b'], 'the first number gets no second copy')
+  assert.deepEqual(await box.counts(), { outputsPending: 0, outputsFailed: 0 })
 })

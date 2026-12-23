@@ -7,7 +7,7 @@ import path from 'node:path'
 const GROUP = '120363000000000009@g.us'
 process.env.TARGET_GROUP_IDS = GROUP
 process.env.LOG_LEVEL = 'silent'
-const { extractText, pickSender, toDate, replaySpool, attachCapture, setPipeline, lastMessageAt, feedUnprocessed,
+const { extractText, pickSender, toDate, replaySpool, attachCapture, setPipeline, setForwardTo, lastMessageAt, feedUnprocessed,
   seedGroupNames, loadGroupNames, groupNames, stopCapture } = await import('../backend/whatsapp/capture.js')
 const { config } = await import('../backend/config.js')
 const { RawMessage, Booking } = await import('../backend/models.js')
@@ -152,6 +152,19 @@ test('capture: each newly stored message goes to the pipeline once, repeats and 
     { source: `whatsapp:${GROUP}`, rawText: 'hello', receivedAt: new Date(1732350000000), rawMessageId: 'oid-C' },
   ])
   assert.deepEqual(lastMessageAt.get(GROUP), new Date(1732350000000))
+})
+
+test('capture: with forwarding on, the numbers are stored in the same write as the message; off = no field', async (t) => {
+  const inserts = []
+  patch(t, RawMessage, { updateOne: async (f, u) => { inserts.push(u.$setOnInsert); return { upsertedCount: 1, upsertedId: 'x' } } })
+  setPipeline(null)
+  t.after(() => setForwardTo(null))
+  setForwardTo(['whatsappSend'])
+  await socket()(msg('F1', 'hello'))
+  setForwardTo(null)
+  await socket()(msg('F2', 'hello'))
+  assert.deepEqual(inserts[0].forwardTo, ['whatsappSend'])
+  assert.equal('forwardTo' in inserts[1], false)
 })
 
 test('capture: an over-long message reaches the pipeline cut to its 4000-char limit', async (t) => {

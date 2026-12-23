@@ -2,10 +2,11 @@ import express from 'express'
 import { fileURLToPath } from 'node:url'
 import { createAuth } from './auth.js'
 import { createRoutes } from './routes.js'
+import { createSetupRoutes } from './setup.js'
 
 const FRONTEND = fileURLToPath(new URL('../../frontend/', import.meta.url))
 
-/** deps: { models: { Admin, Booking, RawMessage, IngestKey }, config, getHealthState, onConfirmed, pipeline, logger } */
+/** deps: { models: { Admin, Booking, RawMessage, IngestKey }, config, getHealthState, onConfirmed, pipeline, logger, setup? } */
 export function createApp(deps) {
   const { config, logger } = deps
   const auth = createAuth({ Admin: deps.models.Admin, config })
@@ -35,6 +36,7 @@ export function createApp(deps) {
   app.post('/logout', auth.logout)
   app.get('/api/me', (req, res) => res.json({ username: req.user }))
   app.use(createRoutes(deps))
+  if (deps.setup) app.use(createSetupRoutes(deps.setup, auth.confirmPassword))
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }))
 
   app.use((err, req, res, next) => {
@@ -46,7 +48,8 @@ export function createApp(deps) {
     }
     // Client errors from body parsing (bad JSON, too large) and our own validation.
     if (err.expose && err.status >= 400 && err.status < 500) {
-      return res.status(err.status).json({ error: err.type === 'entity.parse.failed' ? 'Body is not valid JSON.' : err.message })
+      if (err.details?.retryAfterSec) res.set('Retry-After', String(err.details.retryAfterSec))
+      return res.status(err.status).json({ error: err.type === 'entity.parse.failed' ? 'Body is not valid JSON.' : err.message, ...err.details })
     }
     logger.error({ err, method: req.method, path: req.path }, 'request failed')
     res.status(500).json({ error: 'Internal error' })

@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import ExcelJS from 'exceljs'
+import { writeBookings } from '../outputs/excel.js'
 import { maskPhone } from '../logger.js'
 
 const PAGE_SIZE = 50
@@ -241,24 +241,12 @@ export function createRoutes({ models: { Booking, RawMessage, IngestKey }, confi
     const name = `bookings-${day(r?.$gte)}-${day(r?.$lte && new Date(r.$lte - 1))}.xlsx`
     res.attachment(name)
     res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    // Streams row by row; strings are written as strings, so "=..." is never a formula.
-    const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: res, useStyles: false, useSharedStrings: false })
-    const ws = wb.addWorksheet('Bookings')
-    ws.addRow(['Received (IST)', 'Trip time (IST)', 'Pickup', 'Drop', 'Car', 'Fare', 'Contact', 'Source',
-      'Other sources', 'Confidence', 'Original message']).commit()
-    for await (const d of Booking.find(f).sort({ receivedAt: 1 }).lean().cursor()) {
-      if (res.destroyed) return // client went away; leaving the loop closes the cursor
-      ws.addRow([ist(d.receivedAt), ist(d.tripDateTime), d.pickup ?? '', d.drop ?? '', d.carType ?? '', d.fare ?? '',
-        d.contact ?? '', d.source ?? '', (d.otherSources ?? []).map((s) => s.source).join(', '), d.confidence ?? '',
-        d.rawText ?? '']).commit()
-    }
-    ws.commit()
-    await wb.commit()
+    await writeBookings(res, Booking.find(f).sort({ receivedAt: 1 }).lean().cursor(), () => res.destroyed) // client went away
   })
 
   r.get('/health', async (req, res) => {
     const start = istStartOfToday()
-    const { whatsapp, groupNames, lastMessageAt, heartbeat, outputs, outputCounts } = getHealthState()
+    const { whatsapp, groupNames, lastMessageAt, heartbeat, outputs, outputCounts, forwardAll = false, excel = null } = getHealthState()
     const perGroup = await Promise.all(config.targetGroupIds.map(async (id) => {
       // After a restart the in-memory values are empty; the newest stored message fills them.
       const newest = await RawMessage.findOne({ groupId: id }).sort({ timestamp: -1 }).lean()
@@ -287,6 +275,8 @@ export function createRoutes({ models: { Booking, RawMessage, IngestKey }, confi
       },
       heartbeat,
       outputs,
+      forwardAll,
+      excel, // null = off, else { updatedAt, problem }
     })
   })
 

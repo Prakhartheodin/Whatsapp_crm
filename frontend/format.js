@@ -74,7 +74,70 @@ export function outputsNote(counts = {}) {
   const lines = []
   if (n(counts.outputsPending)) lines.push(`${counts.outputsPending} alert${counts.outputsPending === 1 ? '' : 's'} waiting to send`)
   if (n(counts.outputsFailed)) lines.push(`${counts.outputsFailed} alert${counts.outputsFailed === 1 ? '' : 's'} failed`)
+  if (n(counts.forwardsPending)) lines.push(`${counts.forwardsPending} group message${counts.forwardsPending === 1 ? '' : 's'} waiting to forward`)
+  if (n(counts.forwardsDropped)) lines.push(`In the last 24 hours, ${counts.forwardsDropped} forward${counts.forwardsDropped === 1 ? '' : 's'} failed`)
   return lines
 }
 
+// Status line for EXCEL_FILE; null when it is off.
+export function excelNote(excel, when) {
+  if (!excel) return null
+  const problem = {
+    locked: 'Excel file not updated: it is open in Excel or cannot be written',
+    notOurs: 'Excel file not written: another workbook has that name. Change EXCEL_FILE',
+    failed: 'Excel file could not be written, see the log',
+  }[excel.problem]
+  return problem ?? (excel.updatedAt ? `Excel file updated ${when}` : 'Excel file is being written')
+}
+
 export const quietLabel =(minutes) => `Quiet ${minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`}+`
+
+// ---------- Setup ----------
+/** Digits with country code, as the server stores them (backend/settings.js): a bare Indian mobile number gets 91. */
+export function numberDigits(v) {
+  const digits = String(v).replace(/[\s()+-]/g, '')
+  return !String(v).trim().startsWith('+') && /^0?[6-9]\d{9}$/.test(digits) ? `91${digits.slice(-10)}` : digits
+}
+
+/** "919876543210" -> "+91 98765 43210"; what is not a complete number stays as typed. */
+export function phoneLabel(v) {
+  const d = numberDigits(v)
+  if (/^91\d{10}$/.test(d)) return `+91 ${d.slice(2, 7)} ${d.slice(7)}`
+  return /^\d{8,15}$/.test(String(v)) ? `+${v}` : String(v)
+}
+
+export const minutesLeft = (sec) => {
+  const min = Math.max(1, Math.ceil((sec || 60) / 60))
+  return `${min} minute${min === 1 ? '' : 's'}`
+}
+
+/** What differs between the saved settings and the edited ones: [{ text, value? }], one per change. */
+export function setupChanges(saved, draft) {
+  const was = saved.targetNumbers
+  const now = [...new Set(draft.targetNumbers.filter((n) => n.trim()).map(numberDigits))]
+  const groups = new Set(draft.targetGroupIds)
+  const sameGroups = groups.size === saved.targetGroupIds.length && saved.targetGroupIds.every((id) => groups.has(id))
+  const excel = draft.excelFile.trim()
+  return [
+    !sameGroups && { text: `Read ${groups.size} group${groups.size === 1 ? '' : 's'}` },
+    ...now.filter((n) => !was.includes(n)).map((n) => ({ text: 'Send bookings also to', value: phoneLabel(n) })),
+    ...was.filter((n) => !now.includes(n)).map((n) => ({ text: 'Stop sending to', value: phoneLabel(n) })),
+    draft.forwardAll !== saved.forwardAll && { text: draft.forwardAll
+      ? 'Forward every group message, not only bookings. High risk of WhatsApp restricting the number.'
+      : 'Stop forwarding every group message' },
+    excel !== saved.excelFile && (excel ? { text: 'Save the Excel file to', value: excel } : { text: 'Stop updating the Excel file' }),
+  ].filter(Boolean)
+}
+
+/** SVG path of a QR code from rows of '0'/'1'. */
+export const qrPath = (rows) => rows.flatMap((row, y) => [...row.matchAll(/1+/g)].map((m) => `M${m.index} ${y}h${m[0].length}v1h-${m[0].length}z`)).join('')
+
+/** The Show button of a password box. */
+export function bindShow(button, input) {
+  button.addEventListener('click', () => {
+    const show = input.type === 'password'
+    input.type = show ? 'text' : 'password'
+    button.textContent = show ? 'Hide' : 'Show'
+    button.setAttribute('aria-label', show ? 'Hide password' : 'Show password')
+  })
+}

@@ -4,9 +4,12 @@
 //   node scripts/dev-real-api.js          -> http://localhost:4020  login: admin / admin-password-123
 //   DEV_WA_STATUS=logged_out node scripts/dev-real-api.js   (any whatsapp.status value)
 // Also importable: `const { server, state } = await start({ port })`, then change state.whatsapp.status.
+import os from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createApp } from '../backend/http/server.js'
 import { hashPassword } from '../backend/auth/password.js'
+import { createSettings } from '../backend/settings.js'
 
 // ---- in-memory model: the same operator subset the routes use (copied from test/http.test.js) ----
 const get = (o, path) => path.split('.').reduce((v, k) => (Array.isArray(v) ? v.map((x) => x?.[k]) : v?.[k]), o)
@@ -70,6 +73,7 @@ function fakeModel(docs = []) {
     async updateOne(f, u) {
       const d = docs.find((x) => match(x, f))
       if (d) Object.assign(d, u.$set)
+      if (d) for (const [k, v] of Object.entries(u.$inc ?? {})) d[k] = (d[k] ?? 0) + v
       return { matchedCount: d ? 1 : 0, modifiedCount: d ? 1 : 0 }
     },
   }
@@ -129,6 +133,48 @@ export function seed(now = Date.now()) {
   return { bookings, raws }
 }
 
+/**
+ * The real Setup routes and settings on a pretend WhatsApp: a code "is used" 8 s after it is shown.
+ * DEV_WA_STATUS=needs_link starts unconfigured.
+ */
+async function fakeSetup(state) {
+  const empty = state.whatsapp.status === 'needs_link'
+  let link = null
+  let timers = []
+  const later = (ms, fn) => timers.push(setTimeout(fn, ms).unref())
+  const stop = () => { timers.forEach(clearTimeout); timers = []; link = null }
+  const status = (s) => Object.assign(state.whatsapp, { status: s, since: new Date() })
+  const settings = createSettings({
+    Settings: { findById: () => ({ lean: async () => null }), updateOne: async () => {} },
+    initial: { targetGroupIds: empty ? [] : GROUPS.slice(0, 3).map((g) => g[0]), targetNumbers: empty ? [] : ['919876543210'], forwardAll: false, excelFile: '' },
+    apply: async () => {},
+  })
+  await settings.load()
+  return {
+    settings,
+    whatsapp: () => ({ ...state.whatsapp, number: state.whatsapp.status === 'open' ? '919000000001' : null }),
+    getLink: () => link,
+    isLinking: () => ['getting', 'qr', 'code'].includes(link?.phase),
+    async link(phone) {
+      if (state.whatsapp.status === 'open') return false
+      stop()
+      status('connecting')
+      link = { phase: 'getting', phone }
+      later(1500, () => { link = phone ? { phase: 'code', phone, code: 'K7Q2MX4P' } : { phase: 'qr', qr: `made-up,${'x'.repeat(200)}` } })
+      later(9500, () => { link = { phase: 'linking' } })
+      later(12000, () => { link = null; status('open') })
+      return true
+    },
+    cancel() { stop(); status('needs_link'); return true },
+    groups: async () => (state.whatsapp.status === 'open' ? [...GROUPS.map(([id, name]) => ({ id, name })), { id: '120363000000000009@g.us', name: 'Family' }] : null),
+    groupName: (id) => state.groupNames.get(id),
+    sent: () => ({ 919876543210: { at: new Date(Date.now() - 60_000), ok: true } }),
+    excel: () => (settings.get().excelFile ? { updatedAt: new Date(), count: 214, problem: null } : null),
+    excelExample: path.join(os.homedir(), 'Documents', 'bookings.xlsx'),
+    changed: () => {},
+  }
+}
+
 export async function start({ port = Number(process.env.PORT) || 4020, waStatus = process.env.DEV_WA_STATUS || 'open', now = Date.now() } = {}) {
   const { bookings, raws } = seed(now)
   const passwordHash = await hashPassword('admin-password-123')
@@ -147,6 +193,7 @@ export async function start({ port = Number(process.env.PORT) || 4020, waStatus 
     // The real one counts the outbox; made-up numbers here so Status shows both lines.
     outputCounts: async () => ({ outputsPending: 2, outputsFailed: 1 }),
   }
+  const setup = await fakeSetup(state)
   const logger = { error: (o, msg) => console.error('[dev-real-api] error:', msg, o?.err?.message ?? ''), warn() {}, info() {} }
   const app = createApp({
     models,
@@ -155,12 +202,13 @@ export async function start({ port = Number(process.env.PORT) || 4020, waStatus 
     onConfirmed: () => {}, // outputs are not exercised here
     pipeline: { async processMessage() { return { status: 'ignored' } } },
     logger,
+    setup,
   })
   const server = await new Promise((resolve, reject) => {
     const s = app.listen({ port, host: '127.0.0.1', exclusive: true }, () => resolve(s))
     s.on('error', reject) // e.g. port in use: fail instead of serving nothing
   })
-  return { server, state, models }
+  return { server, state, models, setup }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

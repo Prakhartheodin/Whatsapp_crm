@@ -19,24 +19,31 @@ export const REPEAT_LABEL = 'Possible repeat (delivery of the first copy could n
 const alert = (b, o) => (o.repeat ? `${REPEAT_LABEL}\n` : '') + formatAlert(b)
 
 export function createOutputs({ telegram, sheets, sender, logger }) {
-  const outputs = {
+  // Built per call: the numbers can change on the dashboard. Every number is an output of its own, so each one is
+  // recorded and retried separately.
+  const all = () => ({
     telegram: [telegram, (b, o) => telegram.send(alert(b, o))],
     sheets: [sheets, (b, o) => sheets.append(b ?? {}, { check: o.check })],
-    whatsappSend: [sender, (b, o) => sender.send(alert(b, o), { onStart: o.onStart })],
-  }
+    ...Object.fromEntries((sender.enabled ? sender.numbers : []).map(({ name, send }) =>
+      [name, [sender, (b, o) => send(alert(b, o), { onStart: o.onStart })]])),
+  })
+  const enabledNames = (outputs) => Object.keys(outputs).filter((k) => outputs[k][0].enabled)
   return {
     status: () => ({ sheets: sheets.enabled, telegram: telegram.enabled, whatsappSend: sender.enabled }),
+    /** Names of the enabled outputs, as used by onConfirmed and recorded on the booking. */
+    names: () => enabledNames(all()),
     /**
      * Fans out to every enabled output (or only those named in `only`). repeat: the alert text starts
      * with REPEAT_LABEL; check: Sheets first looks for the booking's row; onStart: run by the WhatsApp
      * sender right before the socket call (after its queue and delay). Never rejects; one failing
-     * output never blocks the others. Resolves to { telegram, sheets, whatsappSend }: true sent,
+     * output never blocks the others. Resolves to { telegram, sheets, <number name>... }: true sent,
      * false not sent, 'unknown' maybe sent (timeout), null disabled or not asked.
      */
     async onConfirmed(booking, { only, repeat = false, check = false, onStart } = {}) {
-      const names = Object.keys(outputs).filter((k) => outputs[k][0].enabled && (!only || only.includes(k)))
+      const outputs = all()
+      const names = enabledNames(outputs).filter((k) => !only || only.includes(k))
       const settled = await Promise.allSettled(names.map((k) => Promise.resolve(booking).then((b) => outputs[k][1](b, { repeat, check, onStart }))))
-      const result = { telegram: null, sheets: null, whatsappSend: null }
+      const result = { telegram: null, sheets: null }
       names.forEach((k, i) => {
         const v = settled[i].status === 'fulfilled' && settled[i].value
         result[k] = v === true || v === 'unknown' ? v : false

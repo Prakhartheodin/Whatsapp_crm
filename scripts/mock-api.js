@@ -1,5 +1,5 @@
 // DEV MOCK ONLY. Serves frontend/ and fakes every route of the HTTP contract with
-// made-up, in-memory data, so the dashboard can be previewed without MongoDB or WhatsApp.
+// made-up, in-memory data (all but the Setup screen: use scripts/dev-real-api.js for that), so the dashboard can be previewed without MongoDB or WhatsApp.
 // Nothing here is used by the real service. Login: admin / admin-password-123.
 //   node scripts/mock-api.js              (PORT=4000 by default)
 //   MOCK_WA=logged_out node scripts/mock-api.js   (preview the logged-out Status panel)
@@ -84,6 +84,8 @@ const health = () => ({
   counts: { rawToday: 105, bookingsToday: bookings.filter((b) => b.status === 'confirmed').length, reviewPending: bookings.filter((b) => b.status === 'review').length, duplicatesToday: 2, outputsPending: 2, outputsFailed: 1 },
   heartbeat: { minutes: 120, windowStart: '08:00', windowEnd: '23:00', quiet: Boolean(process.env.MOCK_QUIET), lastAlertAt: process.env.MOCK_QUIET ? ago(10) : null },
   outputs,
+  forwardAll: false,
+  excel: { updatedAt: ago(1), problem: null },
 })
 
 // ---- helpers ----

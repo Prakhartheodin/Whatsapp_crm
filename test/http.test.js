@@ -91,6 +91,7 @@ const INGEST_RESULTS = {
   ignored: { status: 'ignored' },
 }
 
+const stamp = (epoch = 0) => createHmac('sha256', SECRET).update(`${passwordHash}|${epoch}`).digest('base64url').slice(0, 22)
 const signed = (payload, secret = SECRET) => {
   const p = Buffer.from(JSON.stringify(payload)).toString('base64url')
   return `sid=${p}.${createHmac('sha256', secret).update(p).digest('base64url')}`
@@ -162,12 +163,13 @@ test('6th failed login in the window gets 429, even with the right password', as
 test('tampered, foreign and expired cookies are rejected', async (t) => {
   const { call } = await start(t)
   const exp = now + 3600_000
-  const ok = signed({ u: 'boss', exp })
+  const ok = signed({ u: 'boss', exp, s: stamp() })
   assert.equal((await call('/api/me', { auth: false, headers: { cookie: ok } })).status, 200)
   const [p, sig] = ok.slice(4).split('.')
   const tampered = `sid=${Buffer.from(JSON.stringify({ u: 'root', exp })).toString('base64url')}.${sig}`
-  for (const cookie of [tampered, `sid=${p}.${sig.slice(0, -2)}`, signed({ u: 'boss', exp }, 'x'.repeat(40)),
-    signed({ u: 'boss', exp: now - 1000 }), 'sid=garbage', 'sid=a.b.c']) {
+  for (const cookie of [tampered, `sid=${p}.${sig.slice(0, -2)}`, signed({ u: 'boss', exp, s: stamp() }, 'x'.repeat(40)),
+    signed({ u: 'boss', exp: now - 1000, s: stamp() }), signed({ u: 'boss', exp }), signed({ u: 'boss', exp, s: stamp(1) }),
+    signed({ u: 'root', exp, s: stamp() }), signed(null), 'sid=garbage', 'sid=a.b.c']) {
     assert.equal((await call('/api/me', { auth: false, headers: { cookie } })).status, 401, cookie)
   }
 })

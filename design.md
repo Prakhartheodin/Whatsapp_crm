@@ -114,7 +114,7 @@ Hard rules, enforced in code, not by convention:
 - The codebase never calls `readMessages`, `sendPresenceUpdate`,
   `presenceSubscribe`, `groupAcceptInvite`, or any contact/member bulk fetch.
 - Only one sending function exists (`whatsapp/send.js`). It throws unless
-  `WHATSAPP_SEND_ENABLED=true`, sends only to `TARGET_NUMBER`, waits a random
+  `WHATSAPP_SEND_ENABLED=true`, sends only to the numbers in `TARGET_NUMBER` (at most 5), waits a random
   3-8 s before each send, and allows at most 10 messages per rolling minute
   (extra messages wait in an in-memory FIFO queue capped at 100; overflow is dropped
   with a warning). The caller cannot pass a recipient; sends are sequential and are
@@ -137,10 +137,11 @@ Hard rules, enforced in code, not by convention:
 - Disconnect handling (one fatal log per stop status, pointing to the README section):
   - Logged out (`DisconnectReason.loggedOut`, or multidevice mismatch): send Telegram alert,
     set state `logged_out`, **stop reconnecting**. HTTP stays up so the dashboard shows it.
-    The auth folder is not deleted automatically; README explains re-linking.
+    Connect on the Setup screen renames the auth folder (never deletes it) and links again.
   - Connection replaced (another socket opened on this session): state `replaced`, alert
-    and stop. No re-link needed. Two sockets fighting over one session is itself a ban risk.
-  - Forbidden (403): state `blocked`, stop. Do not re-link.
+    and stop. Setup can take it back; no re-link needed. Two sockets fighting over one session is itself a ban risk.
+  - Forbidden (403): state `blocked`, stop. "Try again" on Setup reconnects with the same session.
+  - 405: the WhatsApp Web version is too old. The current one is read from Baileys' GitHub at start and again after a 405.
   - Restart required (normal right after pairing): reconnect immediately.
   - Anything else: reconnect with exponential backoff 2 s -> 5 min cap, with jitter.
     The attempt counter resets only after the connection stayed open for 60 s.
@@ -161,7 +162,11 @@ Hard rules, enforced in code, not by convention:
   `groupFetchAllParticipating` call, prints `name | id`, exits. The call also returns member lists; they are discarded, never stored or logged (there is no lighter way to list groups). Run it with the
   main service stopped (two sockets on one session conflict).
 
-Login: QR drawn in the terminal with `qrcode-terminal` (default). If
+**Linking from the dashboard** (`linkWhatsApp`, `cancelLink`): `link.phase` goes getting -> qr or code -> linking -> connected,
+or ends in expired / failed with state `needs_link`; codes are never requested when nobody pressed Connect. `creds.json`
+without `account` is a leftover of an unused pairing code and is dropped before the next try.
+
+Login in a terminal (`npm run groups`): QR drawn in the terminal with `qrcode-terminal` (default). If
 `PAIRING_PHONE_NUMBER` is set, a pairing code is printed instead.
 
 ## 5. Data models
@@ -211,6 +216,10 @@ confirmed); `wanted` = outputs enabled at the first attempt (the only ones ever 
 `sending.{telegram,sheets,whatsappSend}` = write-ahead mark set before a send and cleared with its
 result (set without a delivery = unknown outcome); `delivered.{...}` = when that output got it;
 `givenUp.{...}` = when it was given up (7 days); `outputAttempts`, `lastAttemptAt` drive the schedule.
+
+### settings
+One document, `_id: 'collector'`: `targetGroupIds`, `targetNumbers`, `forwardAll`, `excelFile`. Written by the Setup screen;
+from then on it wins over `.env` (`backend/settings.js`).
 
 ### chat_state
 One document, `_id: 'chat'`: `paused`, `blocked` (numbers). The chat assistant's switches.
@@ -329,8 +338,10 @@ Two ways in; every route except `/login` and static login assets needs one:
 - **Admin session**: `POST /login` with the username + password checked
   against the admin in the `admins` collection (scrypt hash; created with
   `npm run create-admin`, reset with `-- --reset`). Sets cookie
-  `sid=<base64url {u, exp}>.<HMAC-SHA256 with SESSION_SECRET>`, `HttpOnly`,
+  `sid=<base64url {u, exp, s}>.<HMAC-SHA256 with SESSION_SECRET>`, `HttpOnly`,
   `SameSite=Strict`, `Path=/`, `Secure` in production, 7-day expiry; no session store.
+  `s` is derived from the password hash and `sessionEpoch` and compared with the admin document on every request, so logout
+  (raises the epoch) and a new password end every session.
   Unknown username and wrong password give the same 401 and both cost one scrypt.
   Rate limit: 5 failed logins per 15 min per IP (in memory, expired entries pruned,
   attempts counted before the password check so parallel guesses cannot exceed it;
@@ -358,7 +369,9 @@ There is no user table and no registration route.
 - `/api/raw` masks `sender` with `maskPhone` (the dashboard does not need it in full).
 - LLM pass: message text is untrusted input. No tools, output validated against a
   fixed schema, anything else is treated as `null`.
-- Logout clears the cookie only. To revoke every session, rotate `SESSION_SECRET`.
+- Setup routes refuse the API token. Linking and changes to numbers, forwarding or the Excel file need the password in the
+  request (`403 { reason: passwordNeeded | wrongPassword }`), checked after validation and before anything is stored,
+  under the login's rate limit. The QR and pairing code are only in `/api/setup`, never in `/health` or logs.
 - `./auth` gives full access to the WhatsApp account: owner-only file permissions
   on the VPS, encrypted backups.
 
@@ -367,6 +380,10 @@ There is no user table and no registration route.
 |---|---|---|
 | POST | `/login`, `/logout` | admin session |
 | GET | `/api/me` | `{ username }` |
+| GET, POST | `/api/setup` | `{ settings, updatedAt, groups, whatsapp, link, sent, excel, excelExample }`; POST the settings, plus `password` when needed. `400 { error, field, index? }` names the refused input |
+| POST | `/api/whatsapp/link` | `{ password, phone? }`: QR, or a pairing code for `phone`. No password to switch between them while one is showing |
+| POST | `/api/whatsapp/cancel` | ends linking |
+| GET | `/api/whatsapp/groups` | `[{id, name}]` of the linked number, at most one WhatsApp call per 10 s |
 | GET | `/health` | `{ whatsapp: {status, since}, lastMessageAt, perGroup: [{id, name, lastMessageAt, countToday}], counts: {rawToday, bookingsToday, reviewPending, duplicatesToday, outputsPending, outputsFailed}, heartbeat: {minutes, windowStart, windowEnd, quiet, lastAlertAt}, outputs: {sheets, telegram, whatsappSend} }`. `perGroup` falls back to the newest stored raw message after a restart |
 | GET | `/export?from=&to=&source=` | streams `.xlsx` of `confirmed` bookings (cursor + streaming writer), `bookings-<from>-<to>.xlsx` (`all` when unset); times in IST |
 | POST | `/ingest` | JSON body `{source, rawText, receivedAt}`: `source` 1-100 chars, `rawText` 1-4 000 chars, `receivedAt` ISO-8601 with a time zone, at most 5 min in the future and 7 days in the past (else `400`); runs the same pipeline; returns `{status: confirmed|review|duplicate|ignored, bookingId?, duplicateOf?}`. Optional `clientMessageId` (1-100 chars): a repeat of source + id within 7 days returns the stored answer (`409` while the first is in progress; a key without a result is a request still running: keys of the previous process are freed at start, and a key whose result cannot be stored is deleted). The key's source is trimmed and lower-cased; without `clientMessageId` a request is not idempotent. 60 requests per rolling minute per credential + IP, else `429 {error, retryAfterSec}` |
@@ -429,6 +446,11 @@ max 200 chars; `/ingest` text capped at 4 000 chars). TLS is terminated by a rev
   - Telegram returns 'unknown' on a timeout/network error and is not retried inside the request;
     the WhatsApp sender returns 'unknown' when `sendMessage` throws. WhatsApp retries use the
     same sender queue. `/health` reports `counts.outputsPending` and `counts.outputsFailed`.
+  - Each number is an output of its own (`whatsappSend_<hash>`), so all of
+    the above holds per number.
+- `jobs/forward.js` (`FORWARD_ALL_MESSAGES`): `raw_messages` is the queue. `forwardTo` is stored with the message,
+  `forwardTried` is the write-ahead mark; dropped after 2 hours or two unknown outcomes (`forwardDropped`).
+- `jobs/excel.js` (`EXCEL_FILE`): checked every minute, rebuilt whole on a change, then renamed into place.
 
 ## 10. Logging and privacy
 - pino JSON logs; pm2 handles files/rotation.
@@ -444,14 +466,14 @@ NODE_ENV, PORT=3000, HOST=127.0.0.1, LOG_LEVEL, MONGODB_URI
 # (no TZ variable: IST is hard-coded as UTC+5:30, the TZ env is unreliable on Windows)
 # whatsapp
 TARGET_GROUP_IDS (comma-separated, 4), PAIRING_PHONE_NUMBER, AUTH_DIR=./auth (outside cloud-synced folders),
-WHATSAPP_SEND_ENABLED=false, TARGET_NUMBER, SESSION_DOWN_ALERT_MINUTES=10
+WHATSAPP_SEND_ENABLED=false, TARGET_NUMBER (1-5, comma-separated), FORWARD_ALL_MESSAGES=false, SESSION_DOWN_ALERT_MINUTES=10
 # auth
 API_TOKEN, SESSION_SECRET (required, >= 32 chars each; the service refuses to start otherwise)
 # llm
 LLM_ENABLED=false, OPENAI_API_KEY, OPENAI_MODEL, LLM_CONFIRM_THRESHOLD=0.8
 # outputs
 SHEETS_ENABLED=false, GOOGLE_SHEET_ID, GOOGLE_SERVICE_ACCOUNT_JSON (path), GOOGLE_SHEET_RANGE=Sheet1!A1,
-TELEGRAM_ENABLED=false, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+TELEGRAM_ENABLED=false, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, EXCEL_FILE (path; empty = off)
 # (Telegram alerts and Sheets rows contain full phone numbers and leave this server)
 # chat assistant (npm run chat only)
 CHAT_ALLOWED_NUMBERS, CHAT_ADMIN_NUMBERS, CHAT_CONTACTS, ERP_API_URL, ERP_API_KEY, CHAT_AUTH_DIR=./auth-chat

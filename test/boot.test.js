@@ -54,6 +54,8 @@ test('boot: the chat assistant without its settings stops with one fatal line, b
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 for (const [entry, env, name] of [
   ['backend/index.js', { TELEGRAM_ENABLED: 'yes' }, 'TELEGRAM_ENABLED'],
+  ['backend/index.js', { FORWARD_ALL_MESSAGES: 'true' }, 'FORWARD_ALL_MESSAGES'],
+  ['backend/index.js', { EXCEL_FILE: 'bookings.csv' }, 'EXCEL_FILE'],
   ['backend/index.js', { RETENTION_DAYS: '99999' }, 'RETENTION_DAYS'],
   ['backend/index.js', { LLM_CONFIRM_THRESHOLD: '2' }, 'LLM_CONFIRM_THRESHOLD'],
   ['scripts/groups.js', { RETENTION_DAYS: '-1' }, 'RETENTION_DAYS'],

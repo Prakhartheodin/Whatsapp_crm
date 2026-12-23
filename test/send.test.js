@@ -81,6 +81,20 @@ test('sender: recipient is always TARGET_NUMBER; delay 3-8 s before each send; n
   assert.deepEqual(r3.sleeps, [3000])
 })
 
+test('sender: several numbers, each with its own name and send, one shared limit; no number in a name', async () => {
+  const r = rig()
+  const s = createSender({ whatsappSendEnabled: true, targetNumber: '919876543210,918888888888,919876543210,' }, r.deps)
+  assert.equal(s.numbers.length, 2, 'a repeated number counts once')
+  for (const n of s.numbers) assert.match(n.name, /^whatsappSend_[0-9a-f]{8}$/)
+  await Promise.all([s.numbers[1].send('b'), s.numbers[0].send('a')])
+  assert.deepEqual(r.sent.map((x) => [x.jid, x.content.text]), [['918888888888@s.whatsapp.net', 'b'], [JID, 'a']])
+  assert.equal(r.maxActive(), 1)
+  resetSenderForTests()
+  assert.throws(() => createSender({ whatsappSendEnabled: true, targetNumber: '919876543210,abc' }, r.deps), /TARGET_NUMBER/)
+  const six = Array.from({ length: 6 }, (_, i) => `91987654321${i}`).join()
+  assert.throws(() => createSender({ whatsappSendEnabled: true, targetNumber: six }, r.deps), /at most 5/)
+})
+
 test('sender: at most 10 per rolling minute, strictly sequential, FIFO; random delay also after a limit wait', async () => {
   const r = rig({ random: () => 0.5 }) // 5.5 s delay
   const s = createSender(on, r.deps)
@@ -181,4 +195,19 @@ test('sender: onStart runs right before the socket call (after the delay); if it
   let started = false
   assert.equal(await createSender(on, closed.deps).send('c', { onStart: () => { started = true } }), false)
   assert.equal(started, false, 'not started when the socket is not open')
+})
+
+test('sender: numbers changed on the dashboard: what is queued for a removed number is dropped, the rest goes on', async () => {
+  const r = rig()
+  const s = createSender({ whatsappSendEnabled: true, targetNumber: '919876543210,918888888888' }, r.deps)
+  const [a, b] = s.numbers
+  const sends = [a.send('a'), b.send('b')]
+  s.configure({ whatsappSendEnabled: true, targetNumber: '918888888888' })
+  assert.deepEqual(await Promise.all(sends), [false, true])
+  assert.deepEqual(r.sent.map((x) => x.jid), ['918888888888@s.whatsapp.net'])
+  assert.equal(s.numbers[0].name, b.name, 'keeps its delivery records')
+  assert.equal(s.lastSends()['918888888888'].ok, true)
+  s.configure({ whatsappSendEnabled: false })
+  assert.equal(s.enabled, false)
+  assert.equal(await b.send('c'), false)
 })

@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { toBooking } from '../http/routes.js'
 
-const NAMES = ['telegram', 'sheets', 'whatsappSend']
+const NAMES = ['telegram', 'sheets'] // and one per WhatsApp number (whatsapp/send.js)
 const QUICK_ATTEMPTS = 5
 const QUICK_MS = 2 * 60_000 // run interval; also how old a claim must be before it is retried
 const SLOW_MS = 3600_000 // after the quick attempts: hourly
@@ -23,10 +23,9 @@ export function createOutbox({ Booking, outputs, logger, now = () => new Date(),
   let timer
   let running = null
 
-  const enabledNames = () => {
-    const st = outputs.status()
-    return NAMES.filter((k) => st[k])
-  }
+  // An alert still undelivered for a number that was removed is no longer tried or counted.
+  const enabledNames = () => outputs.names()
+  const allNames = () => [...new Set([...NAMES, ...enabledNames()])]
   // A claim whose first attempt was never recorded (process died, or its update failed) has no
   // `wanted` yet and no attempt: it still wants every enabled output. Bookings from before `wanted`
   // existed were attempted (outputAttempts >= 1) and stay excluded.
@@ -59,7 +58,7 @@ export function createOutbox({ Booking, outputs, logger, now = () => new Date(),
     // Write-ahead mark; if it cannot be written, nothing is sent. WhatsApp: written by the sender
     // right before the socket call, so a message still waiting in its queue is not "maybe sent".
     const mark = () => Booking.updateOne({ _id: id }, { $set: { [`sending.${k}`]: now() } })
-    if (k !== 'whatsappSend') await mark()
+    if (!k.startsWith('whatsappSend')) await mark()
     const v = (await outputs.onConfirmed(booking, { only: [k], repeat, check: retry, onStart: mark }))[k]
     if (v === true) await record(id, { [`delivered.${k}`]: now(), [`sending.${k}`]: null })
     else if (v !== 'unknown') await record(id, { [`sending.${k}`]: null }) // definitely not sent: next try unlabelled
@@ -114,7 +113,7 @@ export function createOutbox({ Booking, outputs, logger, now = () => new Date(),
   /** Outputs still missing 7 days after the claim: given up, logged and counted, never silently dropped. */
   async function expire(t) {
     const enabled = enabledNames()
-    for (const k of NAMES) {
+    for (const k of allNames()) {
       const wants = enabled.includes(k) ? { $or: [{ wanted: k }, unsnapshotted] } : { wanted: k }
       const { modifiedCount } = await Booking.updateMany(
         { status: 'confirmed', outputsSentAt: { $lt: new Date(t - MAX_AGE_MS) }, ...wants, [`delivered.${k}`]: null, [`givenUp.${k}`]: null },
@@ -148,7 +147,7 @@ export function createOutbox({ Booking, outputs, logger, now = () => new Date(),
       const t = now().getTime()
       const [outputsPending, outputsFailed] = await Promise.all([
         names.length ? Booking.countDocuments({ status: 'confirmed', outputsSentAt: { $gte: new Date(t - MAX_AGE_MS) }, $or: missing(names) }) : 0,
-        Booking.countDocuments({ $or: NAMES.map((k) => ({ [`givenUp.${k}`]: { $ne: null } })) }),
+        Booking.countDocuments({ $or: allNames().map((k) => ({ [`givenUp.${k}`]: { $ne: null } })) }),
       ])
       return { outputsPending, outputsFailed }
     },

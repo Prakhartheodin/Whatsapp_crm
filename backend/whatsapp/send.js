@@ -1,12 +1,14 @@
+import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
 // THE ONLY place in this codebase allowed to send on the WhatsApp socket (test/send.test.js enforces it).
 // Two kinds of sender, built on the same queue code. A process has only one of them, so each service
 // has its own queue and its own limit (random 3-8 s delay, max 10 per minute):
-// - createSender: booking alerts, off by default, only to TARGET_NUMBER (the collector, backend/index.js)
+// - createSender: booking alerts, off by default, only to the numbers in TARGET_NUMBER (the collector, backend/index.js)
 // - createChatSender: the chat assistant, only to numbers its `mayReceive` accepts (backend/chat/)
 const MAX_PER_MINUTE = 10
 const MAX_QUEUE = 100
+const MAX_NUMBERS = 5 // every number multiplies the sends, and with them the ban risk
 
 // Process-wide, so the limit and the queue cannot be bypassed with a second sender.
 const sentAt = [] // times of the sends in the last 60 s
@@ -53,7 +55,7 @@ function createQueue({ getSock, logger, sleep = delay, random = Math.random, now
     }
     // No await between this check and the send: a pause or block that came while queued still counts.
     if (mayStart && !mayStart()) {
-      logger.info('whatsapp send dropped: paused or blocked while it was queued')
+      logger.info('whatsapp send dropped: paused, blocked or removed while it was queued')
       return false
     }
     sentAt.push(now().getTime())
@@ -82,28 +84,61 @@ function createQueue({ getSock, logger, sleep = delay, random = Math.random, now
   }
 }
 
+/** "919876543210,918888888888" -> its numbers, each once. Throws on anything else. */
+export function parseNumbers(list) {
+  const numbers = [...new Set(String(list ?? '').split(',').filter(Boolean))]
+  if (!numbers.length || !numbers.every((n) => /^\d{8,15}$/.test(n))) {
+    throw new Error('TARGET_NUMBER: required when WHATSAPP_SEND_ENABLED=true (digits only, with country code; several separated by commas)')
+  }
+  if (numbers.length > MAX_NUMBERS) throw new Error(`TARGET_NUMBER: at most ${MAX_NUMBERS} numbers`)
+  return numbers
+}
+
 /**
+ * The collector's sender. `numbers` has one { name, send } per number in TARGET_NUMBER; `send` is the first one's.
  * send(text) -> Promise<true | false | 'unknown'>: sent, not sent (skipped), or sendMessage threw (may have gone out).
- * There is no recipient parameter: the recipient is fixed at start-up. At most one enabled
+ * There is no recipient parameter: recipients only come from the configuration. At most one enabled
  * sender per process: build it once and keep `getSock` pointing at the current socket.
  */
 export function createSender(config, deps) {
-  if (!config.whatsappSendEnabled) {
-    return Object.freeze({
-      enabled: false,
-      send: async () => { throw new Error('WhatsApp sending is disabled (WHATSAPP_SEND_ENABLED=false)') },
+  let numbers = []
+  const last = new Map() // number -> { at, ok } of its newest send since the start, for the Setup screen
+  let enqueue
+
+  /** Also called when the numbers change on the dashboard. Messages still queued for a removed number are dropped. */
+  function configure({ whatsappSendEnabled, targetNumber }) {
+    const digits = whatsappSendEnabled ? parseNumbers(targetNumber) : []
+    if (digits.length && !enqueue) {
+      claim('createSender')
+      enqueue = createQueue(deps)
+    }
+    numbers = digits.map((n) => {
+      // Delivery is recorded under this name: the same for a number wherever it is in the list, and never the
+      // number itself, because names are logged.
+      const name = `whatsappSend_${createHash('sha256').update(n).digest('hex').slice(0, 8)}`
+      const mayStart = () => numbers.some((x) => x.name === name)
+      /** onStart: optional, awaited right before the socket call (after the queue wait and the delay). */
+      const send = async (text, { onStart } = {}) => {
+        const result = await enqueue(`${n}@s.whatsapp.net`, text, { onStart, mayStart })
+        last.set(n, { at: new Date(), ok: result === true })
+        return result
+      }
+      return Object.freeze({ name, send })
     })
   }
-  const digits = String(config.targetNumber ?? '')
-  if (!/^\d{8,15}$/.test(digits)) throw new Error('TARGET_NUMBER: required when WHATSAPP_SEND_ENABLED=true (digits only, with country code)')
-  claim('createSender')
-  const enqueue = createQueue(deps)
+  configure(config)
+
   return Object.freeze({
-    enabled: true,
+    configure,
+    get enabled() { return numbers.length > 0 },
+    get numbers() { return numbers },
+    lastSends: () => Object.fromEntries(last),
     /** Messages waiting or being sent (lost if the process stops now). */
     pending: () => pending,
-    /** onStart: optional, awaited right before the socket call (after the queue wait and the delay). */
-    send: (text, { onStart } = {}) => enqueue(`${digits}@s.whatsapp.net`, text, { onStart }),
+    send: async (text, options) => {
+      if (!numbers.length) throw new Error('WhatsApp sending is disabled (WHATSAPP_SEND_ENABLED=false)')
+      return numbers[0].send(text, options)
+    },
   })
 }
 

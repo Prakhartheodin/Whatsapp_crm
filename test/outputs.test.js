@@ -216,7 +216,7 @@ test('outputs: fans out to enabled outputs; one failing never blocks the others 
     logger,
   })
   assert.deepEqual(outputs.status(), { sheets: true, telegram: true, whatsappSend: false })
-  assert.deepEqual(await outputs.onConfirmed(booking), { telegram: false, sheets: false, whatsappSend: null })
+  assert.deepEqual(await outputs.onConfirmed(booking), { telegram: false, sheets: false })
   assert.deepEqual(calls.map((c) => c[0]).sort(), ['sheets', 'telegram'])
   assert.equal(calls.find((c) => c[0] === 'telegram')[1], formatAlert(booking))
   const errors = logger.lines.filter((l) => l.level === 'error')
@@ -228,10 +228,10 @@ test('outputs: fans out to enabled outputs; one failing never blocks the others 
   const all = createOutputs({
     telegram: { enabled: true, send: async () => { sent.push('t'); return false } },
     sheets: { enabled: true, append: async () => { sent.push('s'); return true } },
-    sender: { enabled: true, send: async () => { sent.push('w'); return true } },
+    sender: { enabled: true, numbers: [{ name: 'whatsappSend_a', send: async () => { sent.push('w'); return true } }] },
     logger: fakeLogger(),
   })
-  assert.deepEqual(await all.onConfirmed(booking), { telegram: false, sheets: true, whatsappSend: true })
+  assert.deepEqual(await all.onConfirmed(booking), { telegram: false, sheets: true, whatsappSend_a: true })
   assert.deepEqual(sent.sort(), ['s', 't', 'w'])
   await all.onConfirmed(null) // malformed input still never throws
 
@@ -241,7 +241,7 @@ test('outputs: fans out to enabled outputs; one failing never blocks the others 
     sender: { enabled: false, send: async () => { throw new Error('disabled') } }, logger: quiet,
   })
   const doc = new Booking({ source: 'G', rawText: 'x', receivedAt: new Date(), status: 'confirmed', decidedBy: 'rules' })
-  assert.deepEqual(await ok.onConfirmed(doc), { telegram: true, sheets: null, whatsappSend: null })
+  assert.deepEqual(await ok.onConfirmed(doc), { telegram: true, sheets: null })
   assert.equal(quiet.lines.length, 0)
 })
 
@@ -263,12 +263,12 @@ test('outputs: only sends the named outputs; an unknown Sheets outcome is passed
   const outputs = createOutputs({
     telegram: { enabled: true, send: async () => { sent.push('t'); return true } },
     sheets: { enabled: true, append: async () => { sent.push('s'); return 'unknown' } },
-    sender: { enabled: true, send: async () => { sent.push('w'); return true } },
+    sender: { enabled: true, numbers: [{ name: 'whatsappSend_a', send: async () => { sent.push('w'); return true } }] },
     logger: fakeLogger(),
   })
-  assert.deepEqual(await outputs.onConfirmed(booking, { only: ['telegram'] }), { telegram: true, sheets: null, whatsappSend: null })
+  assert.deepEqual(await outputs.onConfirmed(booking, { only: ['telegram'] }), { telegram: true, sheets: null })
   assert.deepEqual(sent, ['t'])
-  assert.deepEqual(await outputs.onConfirmed(booking), { telegram: true, sheets: 'unknown', whatsappSend: true })
+  assert.deepEqual(await outputs.onConfirmed(booking), { telegram: true, sheets: 'unknown', whatsappSend_a: true })
 })
 
 test('sheets: every row carries the booking id in column K', async () => {
@@ -309,10 +309,10 @@ test('outputs: a possible repeat is labelled on Telegram and WhatsApp; Sheets ge
   const outputs = createOutputs({
     telegram: { enabled: true, send: async (t) => { got.telegram = t; return true } },
     sheets: { enabled: true, append: async (b, o) => { got.sheets = o; return true } },
-    sender: { enabled: true, send: async (t) => { got.whatsapp = t; return 'unknown' } },
+    sender: { enabled: true, numbers: [{ name: 'whatsappSend_a', send: async (t) => { got.whatsapp = t; return 'unknown' } }] },
     logger: fakeLogger(),
   })
-  assert.deepEqual(await outputs.onConfirmed(booking, { repeat: true, check: true }), { telegram: true, sheets: true, whatsappSend: 'unknown' })
+  assert.deepEqual(await outputs.onConfirmed(booking, { repeat: true, check: true }), { telegram: true, sheets: true, whatsappSend_a: 'unknown' })
   assert.equal(got.telegram, 'Possible repeat (delivery of the first copy could not be confirmed)\n' + formatAlert(booking))
   assert.equal(got.whatsapp, got.telegram)
   assert.deepEqual(got.sheets, { check: true })

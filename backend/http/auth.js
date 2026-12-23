@@ -22,33 +22,38 @@ export function createAuth({ Admin, config }) {
     return Boolean(config.apiToken) && typeof given === 'string' && sameString(given, config.apiToken)
   }
 
-  function sessionUser(req) {
+  // In the cookie and compared on every request, so a logout or a new password ends every session, also after a reset
+  // from the command line. Costs one read of a one-document collection per request.
+  const stamp = (admin) => hmac(`${admin.passwordHash}|${admin.sessionEpoch ?? 0}`, config.sessionSecret).slice(0, 22)
+
+  async function sessionUser(req) {
     const value = /(?:^|;\s*)sid=([^;]+)/.exec(req.get('cookie') || '')?.[1]
     const [payload, sig, extra] = (value || '').split('.')
     if (!payload || !sig || extra !== undefined) return null
     const expected = Buffer.from(hmac(payload, config.sessionSecret))
     const got = Buffer.from(sig)
     if (got.length !== expected.length || !timingSafeEqual(got, expected)) return null
+    let session
     try {
-      const { u, exp } = JSON.parse(Buffer.from(payload, 'base64url').toString())
-      return typeof u === 'string' && exp > Date.now() ? u : null
+      session = JSON.parse(Buffer.from(payload, 'base64url').toString())
     } catch {
       return null
     }
+    const { u, exp, s } = session ?? {}
+    if (typeof u !== 'string' || typeof s !== 'string' || !(exp > Date.now())) return null
+    const admin = await Admin.findById('admin').lean()
+    return admin && admin.username === u && sameString(s, stamp(admin)) ? u : null
   }
 
-  function requireAuth(req, res, next) {
-    const user = sessionUser(req) ?? (tokenOk(req) ? 'api-token' : null)
+  async function requireAuth(req, res, next) {
+    const user = (await sessionUser(req)) ?? (tokenOk(req) ? 'api-token' : null)
     if (!user) return res.status(401).json({ error: 'Not logged in.' })
     req.user = user
     next()
   }
 
-  async function login(req, res) {
-    const { username, password } = req.body ?? {}
-    if (typeof username !== 'string' || typeof password !== 'string' || username.length > 64 || password.length > 200) {
-      return res.status(400).json({ error: 'Send username and password as text.' })
-    }
+  /** The admin when name and password are right, null when not. Throws a 429 after 5 wrong tries (login and Setup together). */
+  async function verify(req, name, password) {
     const now = Date.now()
     // Entries are inserted in resetAt order, so expired ones sit at the front: stop at the first live one.
     for (const [ip, e] of fails) {
@@ -60,29 +65,47 @@ export function createAuth({ Admin, config }) {
     const entry = fails.get(req.ip) ?? { count: 0, resetAt: now + WINDOW_MS }
     if (entry.count >= MAX_FAILS) {
       const retryAfterSec = Math.ceil((entry.resetAt - now) / 1000)
-      res.set('Retry-After', String(retryAfterSec))
-      return res.status(429).json({ error: 'Too many failed logins. Try again later.', retryAfterSec })
+      throw Object.assign(new Error('Too many wrong passwords. Try again later.'), { status: 429, expose: true, details: { retryAfterSec } })
     }
     // Counted before the check so parallel guesses cannot slip past the limit; a success clears it.
     entry.count++
     fails.set(req.ip, entry)
 
     const admin = await Admin.findById('admin').lean()
-    const name = normalizeUsername(username)
     const known = admin?.username === name
     // Always one scrypt, so a wrong username and a wrong password take the same time.
     const ok = (await verifyPassword(password, known ? admin.passwordHash : DUMMY_HASH)) && known
-    if (!ok) return res.status(401).json({ error: BAD_LOGIN })
+    if (!ok) return null
     fails.delete(req.ip)
-    const payload = Buffer.from(JSON.stringify({ u: name, exp: now + WEEK_MS })).toString('base64url')
+    return admin
+  }
+
+  async function login(req, res) {
+    const { username, password } = req.body ?? {}
+    if (typeof username !== 'string' || typeof password !== 'string' || username.length > 64 || password.length > 200) {
+      return res.status(400).json({ error: 'Send username and password as text.' })
+    }
+    const admin = await verify(req, normalizeUsername(username), password)
+    if (!admin) return res.status(401).json({ error: BAD_LOGIN })
+    const payload = Buffer.from(JSON.stringify({ u: admin.username, exp: Date.now() + WEEK_MS, s: stamp(admin) })).toString('base64url')
     res.cookie('sid', `${payload}.${hmac(payload, config.sessionSecret)}`, { ...cookieOpts, maxAge: WEEK_MS })
     res.json({ ok: true })
   }
 
-  function logout(req, res) {
+  /** Asks a logged-in admin for the password again. 403, not 401: the session itself is fine. */
+  async function confirmPassword(req) {
+    const { password } = req.body ?? {}
+    const deny = (message, reason) => Object.assign(new Error(message), { status: 403, expose: true, details: { reason } })
+    if (typeof password !== 'string' || !password || password.length > 200) throw deny('Enter your password.', 'passwordNeeded')
+    if (!(await verify(req, req.user, password))) throw deny('Wrong password.', 'wrongPassword')
+  }
+
+  /** Ends every session, on every device. */
+  async function logout(req, res) {
+    if (req.user !== 'api-token') await Admin.updateOne({ _id: 'admin' }, { $inc: { sessionEpoch: 1 } })
     res.clearCookie('sid', cookieOpts)
     res.json({ ok: true })
   }
 
-  return { requireAuth, login, logout }
+  return { requireAuth, login, logout, confirmPassword }
 }

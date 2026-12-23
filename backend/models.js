@@ -10,12 +10,20 @@ const rawMessageSchema = new mongoose.Schema(
     timestamp: { type: Date, required: true, index: true },
     // Set when the booking pipeline has decided on the message; null rows are re-fed after a restart.
     processedAt: { type: Date, default: null },
+    // FORWARD_ALL_MESSAGES (jobs/forward.js): outputs still to be sent to, those with a send under way or of unknown
+    // outcome, and when forwarding was given up. Missing when forwarding was off.
+    forwardTo: { type: [String], default: undefined },
+    forwardTried: { type: [String], default: undefined },
+    forwardDropped: Date,
   },
   { collection: 'raw_messages', timestamps: { createdAt: true, updatedAt: false } },
 )
 // WhatsApp can deliver the same message twice (reconnects); this makes inserts idempotent.
 rawMessageSchema.index({ groupId: 1, messageId: 1 }, { unique: true })
 rawMessageSchema.index({ processedAt: 1, timestamp: 1 }) // the unprocessed re-feed at start/reconnect
+
+rawMessageSchema.index({ forwardTo: 1, timestamp: 1 })
+rawMessageSchema.index({ forwardDropped: 1 }, { sparse: true })
 
 export const RawMessage = mongoose.model('RawMessage', rawMessageSchema)
 
@@ -25,11 +33,15 @@ const adminSchema = new mongoose.Schema(
     _id: { type: String, default: 'admin' },
     username: { type: String, required: true },
     passwordHash: { type: String, required: true },
+    sessionEpoch: { type: Number, default: 0 }, // raised at logout: older sessions stop working (http/auth.js)
   },
   { collection: 'admins', timestamps: true },
 )
 
 export const Admin = mongoose.model('Admin', adminSchema)
+
+// A date per output. Mixed, because every WhatsApp number adds a key of its own (whatsapp/send.js).
+const perOutput = () => ({ type: mongoose.Schema.Types.Mixed, default: () => ({ telegram: null, sheets: null }) })
 
 const bookingSchema = new mongoose.Schema(
   {
@@ -52,15 +64,15 @@ const bookingSchema = new mongoose.Schema(
     otherSources: [{ _id: false, source: String, rawMessageId: mongoose.Schema.Types.ObjectId, receivedAt: Date }],
     outputsSentAt: { type: Date, default: null }, // claim time: outputs are started once per booking
     // Per output: when it was delivered, or when retrying was given up (jobs/outbox.js).
-    delivered: { telegram: { type: Date, default: null }, sheets: { type: Date, default: null }, whatsappSend: { type: Date, default: null } },
-    givenUp: { telegram: { type: Date, default: null }, sheets: { type: Date, default: null }, whatsappSend: { type: Date, default: null } },
+    delivered: perOutput(),
+    givenUp: perOutput(),
     outputAttempts: { type: Number, default: 0 },
     lastAttemptAt: { type: Date, default: null },
     // Outputs enabled when the booking was claimed: the only ones it is ever sent to.
     wanted: { type: [String], default: undefined },
     // Write-ahead marker per output, set before a send and cleared with its result: set without a
     // delivery = unknown outcome, so the next copy is labelled as a possible repeat.
-    sending: { telegram: { type: Date, default: null }, sheets: { type: Date, default: null }, whatsappSend: { type: Date, default: null } },
+    sending: perOutput(),
   },
   { collection: 'bookings' },
 )
@@ -74,6 +86,20 @@ bookingSchema.index({ 'otherSources.rawMessageId': 1 })
 bookingSchema.index({ status: 1, outputsSentAt: 1 }) // the outbox retry query
 
 export const Booking = mongoose.model('Booking', bookingSchema)
+
+// What the dashboard's Setup screen saves (settings.js). One document; without it the .env values are used.
+const settingsSchema = new mongoose.Schema(
+  {
+    _id: { type: String, default: 'collector' },
+    targetGroupIds: [String],
+    targetNumbers: [String], // digits with country code
+    forwardAll: Boolean,
+    excelFile: String,
+  },
+  { collection: 'settings', timestamps: true },
+)
+
+export const Settings = mongoose.model('Settings', settingsSchema)
 
 // POST /ingest idempotency: one row per (source, clientMessageId), removed by MongoDB after 7 days.
 const ingestKeySchema = new mongoose.Schema(

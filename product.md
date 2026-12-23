@@ -40,7 +40,8 @@ Watch and export. Nothing else.
 - Assigning bookings to drivers, status tracking (taken/skipped), CRM features.
 - Editing extracted fields in the dashboard.
 - Multiple users, registration, password reset flows.
-- Editing configuration from the dashboard (config lives in `.env`).
+- Editing secrets and other configuration from the dashboard: only WhatsApp linking, groups, numbers and the Excel
+  file are on Setup, the rest lives in `.env`.
 - Images, voice notes, documents (only their type is logged).
 - The Android collector.
 - Price/route analytics.
@@ -64,7 +65,8 @@ Watch and export. Nothing else.
 - Excel export
 - Google Sheets append
 - Telegram alert
-- WhatsApp send to one target number (off by default, strict limits)
+- WhatsApp send to up to 5 target numbers (off by default, strict limits), optionally every group message
+- An Excel file kept up to date (off by default)
 
 ## Privacy
 - Phone numbers are personal data: masked in logs at info level, shown in full
